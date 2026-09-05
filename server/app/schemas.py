@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+RouteKind = Literal["canon", "community", "personal"]
+Visibility = Literal["public", "unlisted", "private"]
+EventType = Literal["play", "complete", "branch_open", "branch_publish"]
+RankingMode = Literal["hot", "newest", "canon"]
+
+
+class UserUpsert(BaseModel):
+    handle: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    display_name: str = Field(min_length=1, max_length=64)
+    bio: str = Field(default="", max_length=280)
+
+
+class UserOut(UserUpsert):
+    id: str
+    created_at: str
+    updated_at: str
+
+
+class StoryCreate(BaseModel):
+    id: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    owner_id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=120)
+    subtitle: str = Field(default="", max_length=180)
+    description: str = Field(default="", max_length=1200)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    visibility: Visibility = "public"
+
+
+class StoryOut(BaseModel):
+    id: str
+    owner_id: str
+    title: str
+    subtitle: str
+    description: str
+    tags: list[str]
+    root_node_id: str | None
+    visibility: Visibility
+    created_at: str
+    updated_at: str
+    node_count: int = 0
+    community_count: int = 0
+    plays: int = 0
+
+
+class NodeCreate(BaseModel):
+    id: str | None = Field(default=None, max_length=100)
+    parent_id: str | None = Field(default=None, max_length=100)
+    title: str = Field(min_length=1, max_length=120)
+    choice_label: str = Field(min_length=1, max_length=160)
+    body: str = Field(min_length=1, max_length=12000)
+    author_id: str = Field(min_length=1, max_length=80)
+    kind: RouteKind = "community"
+    ending: bool = False
+
+
+class NodeOut(BaseModel):
+    id: str
+    story_id: str
+    parent_id: str | None
+    title: str
+    choice_label: str
+    body: str
+    author_id: str
+    kind: RouteKind
+    ending: bool
+    branched_from_node_id: str | None
+    branch_root_node_id: str | None
+    branch_depth: int
+    created_at: str
+    likes: int = 0
+    plays: int = 0
+    completions: int = 0
+    hot_score: float = 0.0
+
+
+class ReactionIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=80)
+
+
+class EventIn(BaseModel):
+    user_id: str | None = Field(default=None, max_length=80)
+    story_id: str = Field(min_length=1, max_length=64)
+    node_id: str | None = Field(default=None, max_length=100)
+    event_type: EventType
+    session_id: str | None = Field(default=None, max_length=120)
+
+
+class LineageOut(BaseModel):
+    node: NodeOut
+    ancestors: list[NodeOut]
+    branch_root: NodeOut | None
