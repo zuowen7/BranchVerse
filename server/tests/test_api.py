@@ -9,19 +9,23 @@ def make_client(tmp_path) -> TestClient:
     return TestClient(create_app(tmp_path / "test.db", seed=True))
 
 
+def register(client: TestClient, handle: str, password: str = "correct-horse-battery") -> dict:
+    response = client.post("/api/v1/auth/register", json={"handle": handle, "display_name": handle.title(), "password": password})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 def test_health_and_seeded_catalog(tmp_path):
     client = make_client(tmp_path)
     assert client.get("/health").json()["ok"] is True
     stories = client.get("/api/v1/stories").json()
     assert {story["id"] for story in stories} >= {"last-train", "lunar-echo"}
+    assert client.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is False
 
 
 def test_branch_provenance_is_server_derived(tmp_path):
     client = make_client(tmp_path)
-    assert client.put(
-        "/api/v1/users/user-leo",
-        json={"handle": "leo", "display_name": "Leo", "bio": "community author"},
-    ).status_code == 200
+    author = register(client, "leo")
 
     first = client.post(
         "/api/v1/stories/last-train/nodes",
@@ -30,12 +34,13 @@ def test_branch_provenance_is_server_derived(tmp_path):
             "title": "冲进雨里",
             "choice_label": "追出去",
             "body": "你越过安全线追了出去。",
-            "author_id": "user-leo",
+            "author_id": "branchverse-demo",
             "kind": "community",
         },
     )
     assert first.status_code == 201, first.text
     branch = first.json()
+    assert branch["author_id"] == author["id"]
     assert branch["branched_from_node_id"] == "station"
     assert branch["branch_root_node_id"] == branch["id"]
     assert branch["branch_depth"] == 1
@@ -47,7 +52,6 @@ def test_branch_provenance_is_server_derived(tmp_path):
             "title": "雨中的出租车",
             "choice_label": "继续追",
             "body": "你们钻进同一辆出租车。",
-            "author_id": "user-leo",
             "kind": "community",
             "ending": True,
         },
@@ -64,14 +68,10 @@ def test_branch_provenance_is_server_derived(tmp_path):
 
 def test_reactions_and_events_affect_metrics(tmp_path):
     client = make_client(tmp_path)
-    client.put(
-        "/api/v1/users/reader-1",
-        json={"handle": "reader1", "display_name": "Reader One", "bio": ""},
-    )
+    register(client, "reader1")
     before = client.get("/api/v1/nodes/ask-stay").json()
     liked = client.put(
         "/api/v1/nodes/ask-stay/reactions/like",
-        json={"user_id": "reader-1"},
     ).json()
     assert liked["likes"] == before["likes"] + 1
 
@@ -79,7 +79,6 @@ def test_reactions_and_events_affect_metrics(tmp_path):
         response = client.post(
             "/api/v1/events",
             json={
-                "user_id": "reader-1",
                 "story_id": "last-train",
                 "node_id": "ask-stay",
                 "event_type": event_type,
@@ -96,6 +95,48 @@ def test_reactions_and_events_affect_metrics(tmp_path):
     unliked = client.request(
         "DELETE",
         "/api/v1/nodes/ask-stay/reactions/like",
-        json={"user_id": "reader-1"},
     ).json()
     assert unliked["likes"] == before["likes"]
+
+
+def test_registration_login_logout_and_duplicate_handle(tmp_path):
+    client = make_client(tmp_path)
+    created = register(client, "leo")
+    assert client.get("/api/v1/auth/me").json()["id"] == created["id"]
+    assert client.post("/api/v1/auth/register", json={"handle": "leo", "display_name": "Other", "password": "correct-horse-battery"}).status_code == 409
+    assert client.post("/api/v1/auth/logout").status_code == 204
+    assert client.get("/api/v1/auth/me").status_code == 401
+    assert client.post("/api/v1/auth/login", json={"handle": "leo", "password": "wrong-password"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"handle": "leo", "password": "correct-horse-battery"}).status_code == 200
+
+
+def test_writes_require_login_and_likes_follow_the_session(tmp_path):
+    anonymous = make_client(tmp_path)
+    payload = {"parent_id": "station", "title": "无名路线", "choice_label": "继续", "body": "无名。", "kind": "community"}
+    assert anonymous.post("/api/v1/stories/last-train/nodes", json=payload).status_code == 401
+    assert anonymous.put("/api/v1/nodes/ask-stay/reactions/like").status_code == 401
+    reader = make_client(tmp_path)
+    register(reader, "reader")
+    liked = reader.put("/api/v1/nodes/ask-stay/reactions/like")
+    assert liked.status_code == 200
+    assert liked.json()["viewer_has_liked"] is True
+    assert reader.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is True
+    assert reader.request("DELETE", "/api/v1/nodes/ask-stay/reactions/like").json()["viewer_has_liked"] is False
+
+
+def test_events_associate_the_authenticated_user_without_client_user_id(tmp_path):
+    client = make_client(tmp_path)
+    register(client, "reader")
+    response = client.post("/api/v1/events", json={"story_id": "last-train", "node_id": "ask-stay", "event_type": "play"})
+    assert response.status_code == 202
+    assert client.get("/api/v1/nodes/ask-stay").json()["plays"] >= 1
+
+
+def test_expired_session_is_not_accepted(tmp_path):
+    client = make_client(tmp_path)
+    register(client, "expired")
+    repository = client.app.state.repository
+    with repository.db.connect() as conn:
+        conn.execute("UPDATE sessions SET expires_at = ?", ("2000-01-01T00:00:00+00:00",))
+        conn.commit()
+    assert client.get("/api/v1/auth/me").status_code == 401

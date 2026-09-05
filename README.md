@@ -21,7 +21,7 @@ Most users only need to **watch / read / choose**. A smaller creator group exten
 
 ## Current status
 
-**v0.4 — local-first product + server-backed community preview**
+**v0.5 — local-first product + authenticated community preview**
 
 The repository includes:
 
@@ -34,6 +34,7 @@ The repository includes:
 - visual story graph and creator workbench;
 - portable `branchverse.story` JSON;
 - FastAPI + SQLite community backend;
+- public registration and server-owned password sessions;
 - server-authoritative provenance, likes, plays and completions;
 - shared community preview at `/?mode=community`;
 - GitHub Actions for both web build and API tests.
@@ -71,6 +72,8 @@ http://localhost:5173/?mode=community
 Swagger UI is available at `http://127.0.0.1:8000/docs`.
 
 The backend database defaults to `server/data/branchverse.db`. Two demo story worlds are seeded automatically on an empty database.
+
+Community v0.5 supports public account registration. Readers may browse without an account; publishing a route and liking require login. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the service, and set `BRANCHVERSE_COOKIE_SECURE=1` when serving over HTTPS.
 
 ## Why provenance matters
 
