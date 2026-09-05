@@ -2,55 +2,78 @@
 
 > From fixed stories to personalized story worlds.
 
-BranchVerse is a community-driven interactive storytelling platform where every story can branch.
-Readers experience stories like visual novels, creators can branch from any narrative node, and AI can eventually lower the cost of turning an idea into a playable storyline.
+BranchVerse is a local-first prototype for community-driven interactive storytelling. Readers play stories like visual novels, creators can branch from any narrative node, and every community branch can preserve where it came from.
 
-## Core idea
-
-Traditional stories are fixed. BranchVerse treats a story as a living narrative graph:
+The long-term product idea is not “another visual-novel editor”. It is a **story platform**:
 
 ```text
-Main Story
-├── Official Route
-│   ├── Choice A
-│   └── Choice B
-├── Community Branch: "She never boarded the train"
-│   └── Branched again by another creator
-└── Personal Branch: "What if I chose differently?"
+shared canon
+   │
+   ├── community route A
+   │      ├── route A1
+   │      └── route A2
+   │
+   └── community route B
+          └── personal continuation
 ```
 
-The Git metaphor is intentionally hidden from ordinary users. They do not need to understand repositories, commits, branches, or merges. The product language is simple:
+Most users should only need to **watch / read / choose**. A smaller creator group extends the graph.
 
-- **Continue the story**
-- **Choose another route**
-- **Create from here**
-- **Explore community routes**
+## Current status
 
-## Product thesis
+**Playable local MVP v0.3**
 
-The long-term direction of entertainment is likely to become more interactive, generative, and personalized.
-Instead of shipping one immutable story to millions of users, creators can provide a shared world, characters, rules, and canonical storyline, while communities and individuals explore alternative branches.
+The repository now includes:
 
-BranchVerse starts with one narrow question:
+- multi-story catalog with independent reading progress;
+- Galgame-style story playback;
+- canonical and community routes;
+- “create from here” from any narrative node;
+- stable local creator identity (`authorId`);
+- branch provenance (`branchedFromNodeId`, branch root, depth);
+- route ranking modes: hot / newest / canon-first;
+- local likes, plays and completion signals;
+- visual story graph;
+- creator workbench and structural validation;
+- edit / recursive delete for local branches;
+- portable `branchverse.story` JSON import/export;
+- localStorage migration from v1/v2 to v3;
+- GitHub Actions build validation.
 
-> Can a user branch a story from any narrative node, publish that route, and let other users play it like a visual novel?
+Two demo worlds are included:
 
-## Playable MVP
+1. **最后一班列车** — urban relationship / multiple endings.
+2. **月面回声** — sci-fi mystery / community routes.
 
-The current local MVP validates the narrative-branching loop:
+## Why provenance matters
 
-1. Read/play a story.
-2. Reach a narrative node.
-3. Choose an existing route, or create a new one from that point.
-4. Publish the new branch locally.
-5. Continue playing immediately.
-6. Inspect the whole story on a visual graph.
-7. Edit/delete local branches, validate structure, and export/import portable JSON.
-8. Resume the last reading route after reopening the page.
+A normal branching-story engine only needs to know:
 
-Not in the current MVP: backend accounts, real community sync, recommendation systems, AI generation, video generation, monetization, or multiplayer editing.
+```text
+parent node -> child node
+```
 
-See [docs/mvp.md](docs/mvp.md) for scope, [docs/product.md](docs/product.md) for the product model, and [docs/references.md](docs/references.md) for open-source projects studied during design.
+A community platform also needs to know:
+
+```text
+who authored this branch?
+which node did it branch from?
+was the source already another community branch?
+what is the branch depth/root?
+```
+
+That data is required later for creator attribution, remix lineage, recommendation, moderation, revenue sharing, and “who forked whose route” UI.
+
+## Ranking prototype
+
+The local “hot” score currently combines:
+
+- likes;
+- play count;
+- completion rate;
+- freshness.
+
+It is intentionally simple and transparent. It exists to validate the product surface before a real recommendation backend is introduced.
 
 ## Run locally
 
@@ -68,70 +91,53 @@ npm run build
 npm run preview
 ```
 
-The demo requires no API key and no backend. Created routes, likes, and reading progress are stored in the current browser.
+No API key or backend is required. Current user identity, routes, likes, signals and reading progress are stored in the browser.
 
-## v0.2 creator workflow
+## Repository structure
 
-The second MVP pass focuses on authoring quality rather than adding AI:
-
-- **Visual story graph** with clickable narrative nodes and parent/child connectors.
-- **Play from any node** by selecting it on the graph or in story checks.
-- **Play-as-you-write loop**: create a branch and enter it immediately.
-- **Creator workbench** with structural validation for missing parents, unreachable nodes, open ends, and long passages.
-- **Portable story JSON** (`branchverse.story`, schema v1) for export/import and future backend/engine adapters.
-- **Branch management**: edit or recursively delete user-created branches.
-- **Reading resume** persisted in local storage.
-
-These ideas were implemented independently after studying tools such as ink/Inky, Twine, Monologue, Tuesday JS, and Go Flow. Their licenses and the specific patterns studied are documented in [docs/references.md](docs/references.md).
+```text
+src/
+  data/
+    demoStory.ts       # original demo
+    catalog.ts         # multi-story seed catalog
+  App.vue              # reader / graph / studio / catalog
+  platform.ts          # ranking, lineage and multi-story helpers
+  storage.ts           # local state + migration + branch creation
+  storyTools.ts        # validation + portable story format
+  types.ts             # platform data model
+  style.css
+  studio.css
+  platform.css
+docs/
+  references.md        # open-source tools studied + license notes
+  platform-v0.3.md     # current platform-layer design
+```
 
 ## Product principles
 
-1. **Play first, create second.** Most users should be able to enjoy the product without writing anything.
-2. **Hide Git, keep branching semantics.** Version-control concepts are an implementation model, not user-facing jargon.
-3. **Branch from any meaningful node.** The branch point is the central primitive.
-4. **Keep a canonical route.** Shared canon preserves social discussion and IP identity.
-5. **Make authoring testable.** Writing, checking, and playing should happen in one short loop.
-6. **Keep story data portable.** A story should not be trapped in one renderer or future backend.
-7. **AI assists creation, not consumption by default.** Users should feel like they are playing a story, not operating a prompt console.
+1. **Play first, create second.** Writing is not an entry requirement.
+2. **Shared canon remains important.** Personalization should not erase common cultural context.
+3. **Branch from any meaningful node.**
+4. **Preserve provenance.** Community remix needs attribution.
+5. **Authoring must be testable.** Edit → validate → play should be one short loop.
+6. **Story data stays portable.**
+7. **AI is optional creator leverage, not mandatory playback UX.**
+8. **Video comes after the text/community loop works.**
 
-## Conceptual data model
+## Open-source references
 
-```text
-Story
-  ├── metadata
-  ├── canonical route
-  └── narrative nodes
-        ├── id / parent_id
-        ├── title / choice label / body
-        ├── author / route kind
-        ├── ending flag
-        └── branch metadata
-```
+We studied interaction and architecture patterns in tools including ink/Inky, Twine, Monologue, Tuesday JS, and Go Flow. BranchVerse is not a fork of those projects, and source code was not copied. License and provenance notes are in [docs/references.md](docs/references.md).
 
-For the MVP, this is implemented as a tree. A DAG can be introduced later if merge/reuse semantics become useful.
+## Next
 
-## Repository status
+The next meaningful milestone is **backend community sync**, not AI video:
 
-**Status: playable local MVP (v0.2)**
+- account authentication;
+- server-side stories/nodes/branches;
+- immutable provenance records;
+- real likes/plays/completions;
+- discovery feeds and ranking;
+- creator pages;
+- moderation and content permissions.
 
-The repository contains a mobile-first Vue 3 prototype with a demo story, canonical/community routes, local branch authoring, likes, reading history, a visual story graph, a creator workbench, validation, and JSON import/export.
-
-## Roadmap
-
-- [x] Define the minimal narrative-node schema
-- [x] Build a mobile-first story reader
-- [x] Implement route choices
-- [x] Implement “Create from here”
-- [x] Publish and load local community branches
-- [x] Render a visual branch graph
-- [x] Add local likes / route ordering
-- [x] Save and resume reading progress
-- [x] Add story validation and authoring workbench
-- [x] Add portable JSON import/export
-- [ ] Run a small closed user test
-- [ ] Replace localStorage with backend persistence after validation
-- [ ] Add user/story identity and server-side branch provenance
-- [ ] Add character/location knowledge base
-- [ ] Add optional AI-assisted branch drafting
-
-Longer-term ideas live in [FUTURE.md](FUTURE.md).
+After that, optional AI-assisted branch drafting, character/world knowledge bases, image/audio generation, and eventually interactive video become much more valuable.

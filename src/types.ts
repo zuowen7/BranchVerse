@@ -1,16 +1,43 @@
 export type RouteKind = 'canon' | 'community' | 'personal'
+export type RankingMode = 'hot' | 'new' | 'canon'
+
+export interface CreatorProfile {
+  id: string
+  handle: string
+  displayName: string
+  bio: string
+  joinedAt: string
+}
+
+export interface BranchProvenance {
+  branchedFromNodeId: string
+  branchedFromAuthorId?: string
+  branchedFromBranchRootId?: string
+  branchRootId: string
+  depth: number
+}
+
+export interface NodeSignals {
+  plays: number
+  completions: number
+}
 
 export interface StoryNode {
   id: string
+  storyId?: string
   parentId: string | null
   title: string
   choiceLabel: string
   body: string
   author: string
+  authorId?: string
   kind: RouteKind
   likes: number
+  plays?: number
+  completions?: number
   createdAt: string
   ending?: boolean
+  provenance?: BranchProvenance
 }
 
 export interface StoryMeta {
@@ -20,9 +47,17 @@ export interface StoryMeta {
   description: string
   tags: string[]
   rootId: string
+  creator?: string
+  releaseLabel?: string
+}
+
+export interface StoryBundle {
+  meta: StoryMeta
+  nodes: StoryNode[]
 }
 
 export interface ReadingProgress {
+  storyId: string
   currentNodeId: string
   path: string[]
   updatedAt: string
@@ -31,7 +66,11 @@ export interface ReadingProgress {
 export interface SavedState {
   customNodes: StoryNode[]
   likedNodeIds: string[]
-  progress: ReadingProgress | null
+  progressByStory: Record<string, ReadingProgress>
+  activeStoryId: string
+  profile: CreatorProfile
+  signals: Record<string, NodeSignals>
+  rankingMode: RankingMode
 }
 
 export interface StoryProject {
