@@ -1,0 +1,98 @@
+import type { StoryMeta, StoryNode, StoryProject, ValidationIssue } from './types'
+
+export function validateStory(meta: StoryMeta, nodes: StoryNode[]): ValidationIssue[] {
+  const issues: ValidationIssue[] = []
+  const ids = new Set<string>()
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+
+  for (const node of nodes) {
+    if (ids.has(node.id)) {
+      issues.push({ level: 'error', code: 'duplicate-id', message: `重复节点 ID：${node.id}`, nodeId: node.id })
+    }
+    ids.add(node.id)
+
+    if (!node.title.trim()) {
+      issues.push({ level: 'error', code: 'missing-title', message: '节点缺少标题', nodeId: node.id })
+    }
+    if (!node.body.trim()) {
+      issues.push({ level: 'error', code: 'missing-body', message: '节点缺少正文', nodeId: node.id })
+    }
+    if (node.parentId && !nodeMap.has(node.parentId)) {
+      issues.push({
+        level: 'error',
+        code: 'missing-parent',
+        message: `父节点不存在：${node.parentId}`,
+        nodeId: node.id,
+      })
+    }
+  }
+
+  if (!nodeMap.has(meta.rootId)) {
+    issues.push({ level: 'error', code: 'missing-root', message: `根节点不存在：${meta.rootId}` })
+  }
+
+  const childCount = new Map<string, number>()
+  for (const node of nodes) {
+    if (node.parentId) childCount.set(node.parentId, (childCount.get(node.parentId) ?? 0) + 1)
+  }
+
+  for (const node of nodes) {
+    const children = childCount.get(node.id) ?? 0
+    if (children === 0 && !node.ending) {
+      issues.push({
+        level: 'warning',
+        code: 'open-end',
+        message: '这个节点没有后续，也没有标记为结局',
+        nodeId: node.id,
+      })
+    }
+    if (node.body.length > 1000) {
+      issues.push({
+        level: 'info',
+        code: 'long-node',
+        message: `正文较长（${node.body.length} 字符），可以考虑拆成多个节奏节点`,
+        nodeId: node.id,
+      })
+    }
+  }
+
+  const visited = new Set<string>()
+  const stack = [meta.rootId]
+  while (stack.length) {
+    const id = stack.pop()!
+    if (visited.has(id) || !nodeMap.has(id)) continue
+    visited.add(id)
+    for (const node of nodes) {
+      if (node.parentId === id) stack.push(node.id)
+    }
+  }
+
+  for (const node of nodes) {
+    if (!visited.has(node.id)) {
+      issues.push({ level: 'warning', code: 'unreachable', message: '节点无法从主入口到达', nodeId: node.id })
+    }
+  }
+
+  return issues
+}
+
+export function createProject(meta: StoryMeta, nodes: StoryNode[]): StoryProject {
+  return {
+    schema: 'branchverse.story',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    meta,
+    nodes,
+  }
+}
+
+export function parseProject(raw: string): StoryProject {
+  const parsed = JSON.parse(raw) as Partial<StoryProject>
+  if (parsed.schema !== 'branchverse.story' || parsed.version !== 1) {
+    throw new Error('不是受支持的 BranchVerse 故事文件')
+  }
+  if (!parsed.meta || !Array.isArray(parsed.nodes)) {
+    throw new Error('故事文件结构不完整')
+  }
+  return parsed as StoryProject
+}
