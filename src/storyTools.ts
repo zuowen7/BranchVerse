@@ -25,6 +25,26 @@ export function validateStory(meta: StoryMeta, nodes: StoryNode[]): ValidationIs
         nodeId: node.id,
       })
     }
+    if (node.storyId && node.storyId !== meta.id) {
+      issues.push({
+        level: 'warning',
+        code: 'story-mismatch',
+        message: `节点属于其他故事：${node.storyId}`,
+        nodeId: node.id,
+      })
+    }
+    if (
+      node.provenance &&
+      node.parentId &&
+      node.provenance.branchedFromNodeId !== node.parentId
+    ) {
+      issues.push({
+        level: 'warning',
+        code: 'provenance-mismatch',
+        message: '分支来源与剧情父节点不一致',
+        nodeId: node.id,
+      })
+    }
   }
 
   if (!nodeMap.has(meta.rootId)) {
@@ -51,6 +71,14 @@ export function validateStory(meta: StoryMeta, nodes: StoryNode[]): ValidationIs
         level: 'info',
         code: 'long-node',
         message: `正文较长（${node.body.length} 字符），可以考虑拆成多个节奏节点`,
+        nodeId: node.id,
+      })
+    }
+    if (node.kind !== 'canon' && !node.authorId) {
+      issues.push({
+        level: 'info',
+        code: 'missing-author-id',
+        message: '社区路线没有稳定作者 ID，后端化前建议补齐',
         nodeId: node.id,
       })
     }
