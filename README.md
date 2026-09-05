@@ -37,18 +37,36 @@ BranchVerse starts with one narrow question:
 
 ## MVP
 
-The first version only validates the narrative-branching loop:
+The first version validates the narrative-branching loop:
 
 1. Read/play a story.
 2. Reach a narrative node.
 3. Choose an existing route, or create a new one from that point.
-4. Publish the new branch.
-5. Let other users discover and continue it.
+4. Publish the new branch locally.
+5. Continue playing the new route.
 6. Visualize the branch tree.
 
 Not in MVP: AI video generation, full recommendation systems, monetization, real-time multiplayer writing, complex merge semantics, or large-scale creator tooling.
 
 See [docs/mvp.md](docs/mvp.md) for scope and [docs/product.md](docs/product.md) for the product model.
+
+## Run locally
+
+Requirements: Node.js 20+ and npm.
+
+```bash
+npm install
+npm run dev
+```
+
+Production build:
+
+```bash
+npm run build
+npm run preview
+```
+
+The demo requires no API key and no backend. Created routes and likes are stored only in the current browser.
 
 ## Product principles
 
@@ -74,23 +92,24 @@ Story
         └── branch metadata
 ```
 
-For the MVP, this can be implemented as a tree. A DAG can be introduced later if merge/reuse semantics become useful.
+For the MVP, this is implemented as a tree. A DAG can be introduced later if merge/reuse semantics become useful.
 
 ## Repository status
 
-**Status: concept / pre-MVP**
+**Status: playable local MVP (v0.1)**
 
-The immediate goal is to build the smallest playable prototype and test whether users naturally understand and enjoy branching from a story node.
+The repository contains a mobile-first Vue 3 prototype with a demo story, canonical/community routes, local branch authoring, likes, route history, and a story graph. User-created routes are persisted in `localStorage`.
 
 ## Roadmap
 
-- [ ] Define the minimal narrative-node schema
-- [ ] Build a mobile-first story reader
-- [ ] Implement route choices
-- [ ] Implement “Create from here”
-- [ ] Publish and load community branches
-- [ ] Render a branch-tree view
-- [ ] Add basic branch ranking
+- [x] Define the minimal narrative-node schema
+- [x] Build a mobile-first story reader
+- [x] Implement route choices
+- [x] Implement “Create from here”
+- [x] Publish and load local community branches
+- [x] Render a branch-tree view
+- [x] Add basic local likes / route ordering
 - [ ] Run a small closed user test
+- [ ] Replace localStorage with backend persistence after validation
 
 Longer-term ideas live in [FUTURE.md](FUTURE.md).
