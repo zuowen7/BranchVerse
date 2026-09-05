@@ -22,7 +22,31 @@ export interface StoryMeta {
   rootId: string
 }
 
+export interface ReadingProgress {
+  currentNodeId: string
+  path: string[]
+  updatedAt: string
+}
+
 export interface SavedState {
   customNodes: StoryNode[]
   likedNodeIds: string[]
+  progress: ReadingProgress | null
+}
+
+export interface StoryProject {
+  schema: 'branchverse.story'
+  version: 1
+  exportedAt: string
+  meta: StoryMeta
+  nodes: StoryNode[]
+}
+
+export type ValidationLevel = 'error' | 'warning' | 'info'
+
+export interface ValidationIssue {
+  level: ValidationLevel
+  code: string
+  message: string
+  nodeId?: string
 }
