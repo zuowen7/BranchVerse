@@ -15,6 +15,8 @@ Open `http://127.0.0.1:8000/docs` for Swagger UI.
 
 The database defaults to `server/data/branchverse.db`; the two demo stories are seeded when the database is empty.
 
+Public registration uses an HttpOnly session cookie. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the server, and use `BRANCHVERSE_COOKIE_SECURE=1` behind HTTPS. Browsing remains public; publishing and likes require a logged-in account.
+
 Run tests with:
 
 ```bash

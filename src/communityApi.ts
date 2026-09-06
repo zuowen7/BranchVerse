@@ -40,17 +40,29 @@ export interface RemoteNode {
   plays: number
   completions: number
   hot_score: number
+  viewer_has_liked: boolean
+}
+
+export interface CommunityUser {
+  id: string
+  handle: string
+  display_name: string
+  bio: string
+  created_at: string
+  updated_at: string
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${communityApiBase}${path}`, {
     ...init,
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   })
   if (!response.ok) {
     const detail = await response.json().catch(() => null)
     throw new Error(detail?.detail || `BranchVerse API ${response.status}`)
   }
+  if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
 
@@ -63,11 +75,23 @@ export async function checkCommunityApi(): Promise<boolean> {
   }
 }
 
-export function syncCreatorProfile(input: { id: string; handle: string; displayName: string; bio?: string }) {
-  return request(`/users/${encodeURIComponent(input.id)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ handle: input.handle, display_name: input.displayName, bio: input.bio ?? '' }),
+export function registerCommunityUser(input: { handle: string; displayName: string; password: string }) {
+  return request<CommunityUser>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ handle: input.handle, display_name: input.displayName, password: input.password }),
   })
+}
+
+export function loginCommunityUser(input: { handle: string; password: string }) {
+  return request<CommunityUser>('/auth/login', { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function logoutCommunityUser() {
+  return request<void>('/auth/logout', { method: 'POST' })
+}
+
+export function getCommunityUser() {
+  return request<CommunityUser>('/auth/me')
 }
 
 export function listRemoteStories(): Promise<RemoteStory[]> {
@@ -84,7 +108,6 @@ export function createRemoteBranch(input: {
   title: string
   choiceLabel: string
   body: string
-  authorId: string
   ending?: boolean
 }): Promise<RemoteNode> {
   return request(`/stories/${encodeURIComponent(input.storyId)}/nodes`, {
@@ -94,22 +117,19 @@ export function createRemoteBranch(input: {
       title: input.title,
       choice_label: input.choiceLabel,
       body: input.body,
-      author_id: input.authorId,
       kind: 'community',
       ending: input.ending ?? false,
     }),
   })
 }
 
-export function setRemoteLike(nodeId: string, userId: string, enabled: boolean): Promise<RemoteNode> {
+export function setRemoteLike(nodeId: string, enabled: boolean): Promise<RemoteNode> {
   return request(`/nodes/${encodeURIComponent(nodeId)}/reactions/like`, {
     method: enabled ? 'PUT' : 'DELETE',
-    body: JSON.stringify({ user_id: userId }),
   })
 }
 
 export function recordRemoteEvent(input: {
-  userId?: string
   storyId: string
   nodeId?: string
   eventType: 'play' | 'complete' | 'branch_open' | 'branch_publish'
@@ -118,7 +138,6 @@ export function recordRemoteEvent(input: {
   return request('/events', {
     method: 'POST',
     body: JSON.stringify({
-      user_id: input.userId ?? null,
       story_id: input.storyId,
       node_id: input.nodeId ?? null,
       event_type: input.eventType,

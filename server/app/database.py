@@ -18,6 +18,19 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS auth_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS stories (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL REFERENCES users(id),
@@ -72,6 +85,7 @@ CREATE INDEX IF NOT EXISTS idx_nodes_branch_root ON nodes(branch_root_node_id);
 CREATE INDEX IF NOT EXISTS idx_reactions_node ON reactions(node_id);
 CREATE INDEX IF NOT EXISTS idx_events_node_type ON events(node_id, event_type);
 CREATE INDEX IF NOT EXISTS idx_events_story_type ON events(story_id, event_type);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 """
 
 

@@ -22,6 +22,15 @@ class UserOut(UserUpsert):
     updated_at: str
 
 
+class RegisterIn(UserUpsert):
+    password: str = Field(min_length=8, max_length=128)
+
+
+class LoginIn(BaseModel):
+    handle: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=8, max_length=128)
+
+
 class StoryCreate(BaseModel):
     id: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
     owner_id: str = Field(min_length=1, max_length=80)
@@ -54,7 +63,6 @@ class NodeCreate(BaseModel):
     title: str = Field(min_length=1, max_length=120)
     choice_label: str = Field(min_length=1, max_length=160)
     body: str = Field(min_length=1, max_length=12000)
-    author_id: str = Field(min_length=1, max_length=80)
     kind: RouteKind = "community"
     ending: bool = False
 
@@ -77,14 +85,10 @@ class NodeOut(BaseModel):
     plays: int = 0
     completions: int = 0
     hot_score: float = 0.0
-
-
-class ReactionIn(BaseModel):
-    user_id: str = Field(min_length=1, max_length=80)
+    viewer_has_liked: bool = False
 
 
 class EventIn(BaseModel):
-    user_id: str | None = Field(default=None, max_length=80)
     story_id: str = Field(min_length=1, max_length=64)
     node_id: str | None = Field(default=None, max_length=100)
     event_type: EventType

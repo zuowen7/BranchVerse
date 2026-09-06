@@ -10,6 +10,8 @@ class Settings:
     database_path: Path
     cors_origins: tuple[str, ...]
     seed_demo: bool
+    session_secret: str
+    cookie_secure: bool
 
 
 def load_settings() -> Settings:
@@ -21,4 +23,12 @@ def load_settings() -> Settings:
     )
     origins = tuple(item.strip() for item in raw_origins.split(",") if item.strip())
     seed_demo = os.getenv("BRANCHVERSE_SEED_DEMO", "1").lower() not in {"0", "false", "no"}
-    return Settings(database_path=database_path, cors_origins=origins, seed_demo=seed_demo)
+    session_secret = os.getenv("BRANCHVERSE_SESSION_SECRET", "branchverse-dev-session-secret-change-me")
+    cookie_secure = os.getenv("BRANCHVERSE_COOKIE_SECURE", "0").lower() in {"1", "true", "yes"}
+    return Settings(
+        database_path=database_path,
+        cors_origins=origins,
+        seed_demo=seed_demo,
+        session_secret=session_secret,
+        cookie_secure=cookie_secure,
+    )

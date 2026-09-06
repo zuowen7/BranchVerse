@@ -3,31 +3,26 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import {
   checkCommunityApi,
   createRemoteBranch,
+  getCommunityUser,
   getRemoteLineage,
   listRemoteNodes,
   listRemoteStories,
+  loginCommunityUser,
+  logoutCommunityUser,
   recordRemoteEvent,
+  registerCommunityUser,
   setRemoteLike,
-  syncCreatorProfile,
+  type CommunityUser,
   type RemoteNode,
   type RemoteRanking,
   type RemoteStory,
 } from './communityApi'
 
-const PROFILE_KEY = 'branchverse:community-profile:v1'
-const LIKES_KEY = 'branchverse:community-likes:v1'
-
-function loadProfile() {
-  try {
-    return JSON.parse(localStorage.getItem(PROFILE_KEY) || '') as { id: string; handle: string; displayName: string }
-  } catch {
-    const suffix = Math.random().toString(36).slice(2, 7)
-    return { id: `local-${suffix}`, handle: `reader-${suffix}`, displayName: '新读者' }
-  }
-}
-
-const profile = reactive(loadProfile())
-const likedIds = ref<string[]>(JSON.parse(localStorage.getItem(LIKES_KEY) || '[]'))
+const user = ref<CommunityUser | null>(null)
+const authOpen = ref(false)
+const authMode = ref<'login' | 'register'>('login')
+const pendingAction = ref<'like' | 'publish' | null>(null)
+const authDraft = reactive({ handle: '', displayName: '', password: '' })
 const online = ref(false)
 const busy = ref(true)
 const message = ref('正在连接社区 API…')
@@ -51,14 +46,6 @@ const children = computed(() => {
   return candidates.sort((a, b) => b.hot_score - a.hot_score)
 })
 
-function persistProfile() {
-  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile))
-}
-
-function persistLikes() {
-  localStorage.setItem(LIKES_KEY, JSON.stringify(likedIds.value))
-}
-
 async function bootstrap() {
   busy.value = true
   online.value = await checkCommunityApi()
@@ -67,9 +54,9 @@ async function bootstrap() {
     busy.value = false
     return
   }
-  await syncCreatorProfile(profile)
+  user.value = await getCommunityUser().catch(() => null)
   stories.value = await listRemoteStories()
-  message.value = '已连接共享社区数据库'
+  message.value = user.value ? `已登录：@${user.value.handle}` : '正在以访客身份浏览共享社区'
   busy.value = false
 }
 
@@ -89,19 +76,17 @@ async function refreshNodes() {
 
 async function recordVisit(node: RemoteNode) {
   await recordRemoteEvent({
-    userId: profile.id,
     storyId: node.story_id,
     nodeId: node.id,
     eventType: 'play',
-    sessionId: `browser-${profile.id}`,
+    sessionId: 'community-browser',
   }).catch(() => undefined)
   if (node.ending) {
     await recordRemoteEvent({
-      userId: profile.id,
       storyId: node.story_id,
       nodeId: node.id,
       eventType: 'complete',
-      sessionId: `browser-${profile.id}`,
+      sessionId: 'community-browser',
     }).catch(() => undefined)
   }
 }
@@ -121,19 +106,18 @@ async function visit(node: RemoteNode) {
 }
 
 async function toggleLike(node: RemoteNode) {
-  const enabled = !likedIds.value.includes(node.id)
-  const updated = await setRemoteLike(node.id, profile.id, enabled)
+  if (!user.value) return requireLogin('like')
+  const enabled = !node.viewer_has_liked
+  const updated = await setRemoteLike(node.id, enabled)
   nodes.value = nodes.value.map((item) => (item.id === updated.id ? updated : item))
-  likedIds.value = enabled ? [...likedIds.value, node.id] : likedIds.value.filter((id) => id !== node.id)
-  persistLikes()
 }
 
 function openComposer() {
+  if (!user.value) return requireLogin('publish')
   Object.assign(draft, { title: '', choiceLabel: '', body: '', ending: false })
   composerOpen.value = true
   if (current.value && activeStory.value) {
     recordRemoteEvent({
-      userId: profile.id,
       storyId: activeStory.value.id,
       nodeId: current.value.id,
       eventType: 'branch_open',
@@ -147,37 +131,59 @@ async function publishBranch() {
     message.value = '路线名、选择文案和正文都需要填写。'
     return
   }
-  const created = await createRemoteBranch({
-    storyId: activeStory.value.id,
-    parentId: current.value.id,
-    title: draft.title,
-    choiceLabel: draft.choiceLabel,
-    body: draft.body,
-    authorId: profile.id,
-    ending: draft.ending,
-  })
-  await recordRemoteEvent({
-    userId: profile.id,
-    storyId: activeStory.value.id,
-    nodeId: created.id,
-    eventType: 'branch_publish',
-  }).catch(() => undefined)
-  composerOpen.value = false
-  await refreshNodes()
-  message.value = `已发布共享分支：${created.title}`
-  await visit(created)
+  try {
+    const created = await createRemoteBranch({
+      storyId: activeStory.value.id,
+      parentId: current.value.id,
+      title: draft.title,
+      choiceLabel: draft.choiceLabel,
+      body: draft.body,
+      ending: draft.ending,
+    })
+    await recordRemoteEvent({
+      storyId: activeStory.value.id,
+      nodeId: created.id,
+      eventType: 'branch_publish',
+    }).catch(() => undefined)
+    composerOpen.value = false
+    await refreshNodes()
+    message.value = `已发布共享分支：${created.title}`
+    await visit(created)
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '发布失败，请稍后重试。'
+  }
 }
 
-async function saveIdentity() {
-  profile.handle = profile.handle.trim().replace(/^@/, '').replace(/[^A-Za-z0-9_.-]/g, '')
-  profile.displayName = profile.displayName.trim() || '新读者'
-  if (profile.handle.length < 2) {
-    message.value = 'Handle 至少需要 2 个字符。'
-    return
+function requireLogin(action: 'like' | 'publish') {
+  pendingAction.value = action
+  authMode.value = 'login'
+  authOpen.value = true
+  message.value = '请先登录社区账号。'
+}
+
+async function submitAuth() {
+  authDraft.handle = authDraft.handle.trim().replace(/^@/, '')
+  try {
+    user.value = authMode.value === 'register'
+      ? await registerCommunityUser(authDraft)
+      : await loginCommunityUser(authDraft)
+    authOpen.value = false
+    message.value = `已登录：@${user.value.handle}`
+    const action = pendingAction.value
+    pendingAction.value = null
+    await refreshNodes()
+    if (action === 'publish') openComposer()
+    if (action === 'like' && current.value) await toggleLike(current.value)
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : '登录失败，请稍后重试。'
   }
-  await syncCreatorProfile(profile)
-  persistProfile()
-  message.value = `身份已同步：@${profile.handle}`
+}
+
+async function logout() {
+  await logoutCommunityUser()
+  user.value = null
+  message.value = '已退出登录。'
+  await refreshNodes()
 }
 
 async function changeRanking(mode: RemoteRanking) {
@@ -198,7 +204,7 @@ onMounted(() => {
   <main class="community-page">
     <header class="community-nav">
       <a href="/">← 本地 Demo</a>
-      <strong>BranchVerse Community v0.4</strong>
+      <strong>BranchVerse Community v0.5</strong>
       <span :class="['api-status', { online }]">{{ online ? '● API Online' : '○ API Offline' }}</span>
     </header>
 
@@ -214,11 +220,11 @@ onMounted(() => {
 
       <template v-else-if="online">
         <section class="community-panel identity-panel">
-          <div><small>YOUR SERVER IDENTITY</small><h2>社区身份</h2></div>
-          <label>昵称<input v-model="profile.displayName" maxlength="64" /></label>
-          <label>Handle<div class="handle-field"><span>@</span><input v-model="profile.handle" maxlength="32" /></div></label>
-          <button type="button" @click="saveIdentity">同步身份</button>
-          <code>{{ profile.id }}</code>
+          <div><small>COMMUNITY ACCOUNT</small><h2>{{ user ? `@${user.handle}` : '访客浏览' }}</h2></div>
+          <p v-if="user">{{ user.display_name }} · 已登录</p>
+          <p v-else>登录后即可发布路线和点赞。</p>
+          <button v-if="user" type="button" @click="logout">退出登录</button>
+          <button v-else type="button" @click="authOpen = true; authMode = 'login'">登录或注册</button>
         </section>
 
         <section v-if="!activeStory" class="story-browser">
@@ -243,7 +249,7 @@ onMounted(() => {
               <span>{{ current.kind === 'canon' ? '官方路线' : `社区 D${current.branch_depth}` }}</span>
               <span>@{{ current.author_id }}</span>
               <span>▶ {{ current.plays }}</span>
-              <button type="button" :class="{ liked: likedIds.includes(current.id) }" @click="toggleLike(current)">♥ {{ current.likes }}</button>
+              <button type="button" :class="{ liked: current.viewer_has_liked }" @click="toggleLike(current)">♥ {{ current.likes }}</button>
             </div>
             <h1>{{ current.title }}</h1>
             <div v-if="current.kind !== 'canon'" class="remote-lineage">
@@ -286,6 +292,22 @@ onMounted(() => {
         <label>正文<textarea v-model="draft.body" rows="8" maxlength="12000"></textarea></label>
         <label class="ending-check"><input v-model="draft.ending" type="checkbox" />这是一个结局</label>
         <button class="publish" type="submit">发布到共享数据库</button>
+      </form>
+    </div>
+
+    <div v-if="authOpen" class="community-overlay" @click.self="authOpen = false">
+      <form class="community-composer auth-form" @submit.prevent="submitAuth">
+        <button class="close" type="button" @click="authOpen = false">×</button>
+        <small>COMMUNITY ACCOUNT</small>
+        <h2>{{ authMode === 'login' ? '登录社区' : '创建社区账号' }}</h2>
+        <p>账号密码只用于确认你的作者身份。</p>
+        <label>Handle<input v-model="authDraft.handle" minlength="2" maxlength="32" required /></label>
+        <label v-if="authMode === 'register'">显示名称<input v-model="authDraft.displayName" maxlength="64" required /></label>
+        <label>密码<input v-model="authDraft.password" type="password" minlength="8" maxlength="128" required /></label>
+        <button class="publish" type="submit">{{ authMode === 'login' ? '登录' : '注册并登录' }}</button>
+        <button class="auth-switch" type="button" @click="authMode = authMode === 'login' ? 'register' : 'login'">
+          {{ authMode === 'login' ? '没有账号？创建一个' : '已有账号？去登录' }}
+        </button>
       </form>
     </div>
   </main>
