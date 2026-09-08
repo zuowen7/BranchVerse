@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 RouteKind = Literal["canon", "community", "personal"]
 Visibility = Literal["public", "unlisted", "private"]
-EventType = Literal["play", "complete", "branch_open", "branch_publish"]
+EventType = Literal["play", "complete", "branch_open"]
 RankingMode = Literal["hot", "newest", "canon"]
 
 
@@ -14,7 +14,6 @@ class UserUpsert(BaseModel):
     handle: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
     display_name: str = Field(min_length=1, max_length=64)
     bio: str = Field(default="", max_length=280)
-
 
 class UserOut(UserUpsert):
     id: str
@@ -25,6 +24,11 @@ class UserOut(UserUpsert):
 class RegisterIn(UserUpsert):
     password: str = Field(min_length=8, max_length=128)
 
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def trim_display_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
 
 class LoginIn(BaseModel):
     handle: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
@@ -33,7 +37,6 @@ class LoginIn(BaseModel):
 
 class StoryCreate(BaseModel):
     id: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    owner_id: str = Field(min_length=1, max_length=80)
     title: str = Field(min_length=1, max_length=120)
     subtitle: str = Field(default="", max_length=180)
     description: str = Field(default="", max_length=1200)

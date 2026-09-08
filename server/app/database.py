@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
+
+from .route_rules import normalize_graph
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -94,21 +97,99 @@ class Database:
         self.path = Path(path)
 
     def initialize(self) -> None:
+        """Back up existing data and apply all pending migrations atomically."""
+        existed = self.path.exists() and self.path.stat().st_size > 0
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as conn:
-            conn.executescript(SCHEMA)
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            # Serialize startup before deciding which migrations remain pending.
+            conn.execute("BEGIN IMMEDIATE")
+            has_versions = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").fetchone()
+            applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations")} if has_versions else set()
+            known = {version for version, _ in MIGRATIONS}
+            if applied - known:
+                raise RuntimeError("database was created by a newer application version")
+            if applied and applied != set(range(1, max(applied) + 1)):
+                raise RuntimeError("database migration history is incomplete")
+            pending = [(version, migrate) for version, migrate in MIGRATIONS if version not in applied]
+            if pending:
+                if existed:
+                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                    backup_path = self.path.with_name(f"{self.path.name}.backup-{stamp}.sqlite3")
+                    # Backup from another reader: backing up the connection holding
+                    # an active write transaction would wait for itself indefinitely.
+                    source = sqlite3.connect(self.path, timeout=10)
+                    backup = sqlite3.connect(backup_path, timeout=10)
+                    try:
+                        source.backup(backup)
+                    finally:
+                        backup.close()
+                        source.close()
+                conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+                for version, migrate in pending:
+                    migrate(conn)
+                    conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)", (version, datetime.now(timezone.utc).isoformat()))
+                if conn.execute("PRAGMA foreign_key_check").fetchone():
+                    raise ValueError("database contains invalid foreign key references")
             conn.commit()
+            conn.execute("PRAGMA journal_mode = WAL")
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
         try:
             yield conn
         finally:
             conn.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+
+def _baseline(conn: sqlite3.Connection) -> None:
+    # executescript commits implicitly; execute each statement inside our transaction.
+    for statement in SCHEMA.split(";"):
+        if statement.strip():
+            conn.execute(statement)
+
+
+def _independent_routes(conn: sqlite3.Connection) -> None:
+    nodes = [dict(row) for row in conn.execute("SELECT * FROM nodes")]
+    stories = [dict(row) for row in conn.execute("SELECT * FROM stories")]
+    for node in normalize_graph(nodes, stories):
+        conn.execute(
+            "UPDATE nodes SET branched_from_node_id = ?, branch_root_node_id = ?, branch_depth = ? WHERE id = ?",
+            (node["branched_from_node_id"], node["branch_root_node_id"], node["branch_depth"], node["id"]),
+        )
+    conn.execute("""
+        CREATE TABLE publish_requests (
+            actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            key TEXT NOT NULL,
+            payload_hash TEXT NOT NULL,
+            node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+            PRIMARY KEY (actor_id, key)
+        )
+    """)
+
+
+MIGRATIONS = ((1, _baseline), (2, _independent_routes))
 
 
 def decode_story(row: sqlite3.Row) -> dict:

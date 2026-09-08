@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "asOf": "2026-09-08T00:00:00+00:00",
+  "nodes": [
+    {
+      "id": "station",
+      "storyId": "contract-story",
+      "parentId": null,
+      "title": "Official beginning",
+      "choiceLabel": "Begin",
+      "body": "The train arrives.",
+      "author": "Official author",
+      "authorId": "official-author",
+      "kind": "canon",
+      "createdAt": "2026-09-07T04:00:00+00:00",
+      "likes": 2,
+      "plays": 10,
+      "completions": 2,
+      "viewerHasLiked": false,
+      "expectedHotScore": 32.449
+    },
+    {
+      "id": "route-a",
+      "storyId": "contract-story",
+      "parentId": "station",
+      "title": "A different departure",
+      "choiceLabel": "Stay on the platform",
+      "body": "You let the train leave.",
+      "author": "Creator A",
+      "authorId": "creator-a",
+      "kind": "community",
+      "createdAt": "2026-09-07T21:00:00+00:00",
+      "likes": 3,
+      "plays": 20,
+      "completions": 5,
+      "viewerHasLiked": true,
+      "provenance": {
+        "branchedFromNodeId": "station",
+        "branchedFromAuthorId": "official-author",
+        "branchRootId": "route-a",
+        "depth": 1
+      },
+      "expectedHotScore": 60.536
+    },
+    {
+      "id": "route-b",
+      "storyId": "contract-story",
+      "parentId": "route-a",
+      "title": "Another route from A",
+      "choiceLabel": "Follow the light",
+      "body": "A lamp flickers at the end of the platform.",
+      "author": "Creator B",
+      "authorId": "creator-b",
+      "kind": "community",
+      "createdAt": "2026-09-08T00:00:00+00:00",
+      "likes": 1,
+      "plays": 4,
+      "completions": 1,
+      "viewerHasLiked": false,
+      "provenance": {
+        "branchedFromNodeId": "route-a",
+        "branchedFromAuthorId": "creator-a",
+        "branchedFromBranchRootId": "route-a",
+        "branchRootId": "route-b",
+        "depth": 2
+      },
+      "expectedHotScore": 22.8
+    }
+  ],
+  "expectedOrder": {
+    "hot": ["route-a", "station", "route-b"],
+    "newest": ["route-b", "route-a", "station"],
+    "canon": ["station", "route-a", "route-b"]
+  }
+}

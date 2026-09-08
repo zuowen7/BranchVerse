@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE = 'http://127.0.0.1:8000/api/v1'
+const DEFAULT_API_BASE = '/api/v1'
 
 export const communityApiBase = (import.meta.env.VITE_BRANCHVERSE_API_URL || DEFAULT_API_BASE).replace(/\/$/, '')
 const serviceBase = communityApiBase.replace(/\/api\/v1$/, '')
@@ -52,6 +52,13 @@ export interface CommunityUser {
   updated_at: string
 }
 
+export class ApiError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${communityApiBase}${path}`, {
     ...init,
@@ -60,7 +67,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!response.ok) {
     const detail = await response.json().catch(() => null)
-    throw new Error(detail?.detail || `BranchVerse API ${response.status}`)
+    const message = typeof detail?.detail === 'string' ? detail.detail
+      : Array.isArray(detail?.detail) ? detail.detail.map((item: { msg?: string }) => item.msg || '输入无效').join('；')
+      : `社区服务请求失败（${response.status}）`
+    throw new ApiError(response.status, message)
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
@@ -68,7 +78,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export async function checkCommunityApi(): Promise<boolean> {
   try {
-    const response = await fetch(`${serviceBase}/health`)
+    const response = await fetch(`${serviceBase}/health`, { credentials: 'include' })
     return response.ok && Boolean((await response.json()).ok)
   } catch {
     return false
@@ -83,7 +93,7 @@ export function registerCommunityUser(input: { handle: string; displayName: stri
 }
 
 export function loginCommunityUser(input: { handle: string; password: string }) {
-  return request<CommunityUser>('/auth/login', { method: 'POST', body: JSON.stringify(input) })
+  return request<CommunityUser>('/auth/login', { method: 'POST', body: JSON.stringify({ handle: input.handle, password: input.password }) })
 }
 
 export function logoutCommunityUser() {
@@ -98,8 +108,18 @@ export function listRemoteStories(): Promise<RemoteStory[]> {
   return request('/stories')
 }
 
-export function listRemoteNodes(storyId: string, ranking: RemoteRanking = 'hot'): Promise<RemoteNode[]> {
-  return request(`/stories/${encodeURIComponent(storyId)}/nodes?ranking=${ranking}`)
+export function getRemoteStory(storyId: string): Promise<RemoteStory> {
+  return request(`/stories/${encodeURIComponent(storyId)}`)
+}
+
+export function getRemoteNode(nodeId: string): Promise<RemoteNode> {
+  return request(`/nodes/${encodeURIComponent(nodeId)}`)
+}
+
+export function listRemoteNodes(storyId: string, ranking: RemoteRanking = 'hot', parentId?: string): Promise<RemoteNode[]> {
+  const query = new URLSearchParams({ ranking })
+  if (parentId !== undefined) query.set('parent_id', parentId)
+  return request(`/stories/${encodeURIComponent(storyId)}/nodes?${query}`)
 }
 
 export function createRemoteBranch(input: {
@@ -109,9 +129,10 @@ export function createRemoteBranch(input: {
   choiceLabel: string
   body: string
   ending?: boolean
-}): Promise<RemoteNode> {
+}, idempotencyKey: string): Promise<RemoteNode> {
   return request(`/stories/${encodeURIComponent(input.storyId)}/nodes`, {
     method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify({
       parent_id: input.parentId,
       title: input.title,
@@ -132,7 +153,7 @@ export function setRemoteLike(nodeId: string, enabled: boolean): Promise<RemoteN
 export function recordRemoteEvent(input: {
   storyId: string
   nodeId?: string
-  eventType: 'play' | 'complete' | 'branch_open' | 'branch_publish'
+  eventType: 'play' | 'complete' | 'branch_open'
   sessionId?: string
 }) {
   return request('/events', {

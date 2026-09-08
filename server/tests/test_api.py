@@ -2,29 +2,20 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from app.main import create_app
-
-
-def make_client(tmp_path) -> TestClient:
-    return TestClient(create_app(tmp_path / "test.db", seed=True))
-
-
 def register(client: TestClient, handle: str, password: str = "correct-horse-battery") -> dict:
     response = client.post("/api/v1/auth/register", json={"handle": handle, "display_name": handle.title(), "password": password})
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def test_health_and_seeded_catalog(tmp_path):
-    client = make_client(tmp_path)
+def test_health_and_seeded_catalog(client):
     assert client.get("/health").json()["ok"] is True
     stories = client.get("/api/v1/stories").json()
     assert {story["id"] for story in stories} >= {"last-train", "lunar-echo"}
     assert client.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is False
 
 
-def test_branch_provenance_is_server_derived(tmp_path):
-    client = make_client(tmp_path)
+def test_branch_provenance_is_server_derived(client, clients):
     author = register(client, "leo")
 
     first = client.post(
@@ -45,7 +36,9 @@ def test_branch_provenance_is_server_derived(tmp_path):
     assert branch["branch_root_node_id"] == branch["id"]
     assert branch["branch_depth"] == 1
 
-    second = client.post(
+    other = clients()
+    other_author = register(other, "mei")
+    second = other.post(
         "/api/v1/stories/last-train/nodes",
         json={
             "parent_id": branch["id"],
@@ -58,16 +51,16 @@ def test_branch_provenance_is_server_derived(tmp_path):
     )
     assert second.status_code == 201, second.text
     child = second.json()
-    assert child["branch_root_node_id"] == branch["id"]
+    assert child["author_id"] == other_author["id"]
+    assert child["branch_root_node_id"] == child["id"]
     assert child["branch_depth"] == 2
 
     lineage = client.get(f"/api/v1/nodes/{child['id']}/lineage").json()
-    assert lineage["branch_root"]["id"] == branch["id"]
+    assert lineage["branch_root"]["id"] == child["id"]
     assert lineage["ancestors"][-1]["id"] == branch["id"]
 
 
-def test_reactions_and_events_affect_metrics(tmp_path):
-    client = make_client(tmp_path)
+def test_reactions_and_events_affect_metrics(client):
     register(client, "reader1")
     before = client.get("/api/v1/nodes/ask-stay").json()
     liked = client.put(
@@ -99,8 +92,7 @@ def test_reactions_and_events_affect_metrics(tmp_path):
     assert unliked["likes"] == before["likes"]
 
 
-def test_registration_login_logout_and_duplicate_handle(tmp_path):
-    client = make_client(tmp_path)
+def test_registration_login_logout_and_duplicate_handle(client):
     created = register(client, "leo")
     assert client.get("/api/v1/auth/me").json()["id"] == created["id"]
     assert client.post("/api/v1/auth/register", json={"handle": "leo", "display_name": "Other", "password": "correct-horse-battery"}).status_code == 409
@@ -110,30 +102,39 @@ def test_registration_login_logout_and_duplicate_handle(tmp_path):
     assert client.post("/api/v1/auth/login", json={"handle": "leo", "password": "correct-horse-battery"}).status_code == 200
 
 
-def test_writes_require_login_and_likes_follow_the_session(tmp_path):
-    anonymous = make_client(tmp_path)
+def test_writes_require_login_and_likes_follow_the_session(client, clients):
+    anonymous = client
     payload = {"parent_id": "station", "title": "无名路线", "choice_label": "继续", "body": "无名。", "kind": "community"}
     assert anonymous.post("/api/v1/stories/last-train/nodes", json=payload).status_code == 401
     assert anonymous.put("/api/v1/nodes/ask-stay/reactions/like").status_code == 401
-    reader = make_client(tmp_path)
+    reader = clients()
     register(reader, "reader")
     liked = reader.put("/api/v1/nodes/ask-stay/reactions/like")
     assert liked.status_code == 200
     assert liked.json()["viewer_has_liked"] is True
     assert reader.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is True
+    assert anonymous.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is False
+    reader.post("/api/v1/auth/logout")
+    assert reader.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is False
+    reader.post("/api/v1/auth/login", json={"handle": "reader", "password": "correct-horse-battery"})
+    assert reader.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is True
     assert reader.request("DELETE", "/api/v1/nodes/ask-stay/reactions/like").json()["viewer_has_liked"] is False
 
 
-def test_events_associate_the_authenticated_user_without_client_user_id(tmp_path):
-    client = make_client(tmp_path)
-    register(client, "reader")
-    response = client.post("/api/v1/events", json={"story_id": "last-train", "node_id": "ask-stay", "event_type": "play"})
+def test_events_associate_the_authenticated_user_without_client_user_id(client):
+    user = register(client, "reader")
+    response = client.post("/api/v1/events", json={"story_id": "last-train", "node_id": "ask-stay", "event_type": "play", "user_id": "branchverse-demo"})
     assert response.status_code == 202
     assert client.get("/api/v1/nodes/ask-stay").json()["plays"] >= 1
+    with client.app.state.repository.db.connect() as conn:
+        assert conn.execute("SELECT user_id FROM events ORDER BY id DESC LIMIT 1").fetchone()["user_id"] == user["id"]
+    client.post("/api/v1/auth/logout")
+    assert client.post("/api/v1/events", json={"story_id": "last-train", "node_id": "ask-stay", "event_type": "play"}).status_code == 202
+    with client.app.state.repository.db.connect() as conn:
+        assert conn.execute("SELECT user_id FROM events ORDER BY id DESC LIMIT 1").fetchone()["user_id"] is None
 
 
-def test_expired_session_is_not_accepted(tmp_path):
-    client = make_client(tmp_path)
+def test_expired_session_is_not_accepted(client):
     register(client, "expired")
     repository = client.app.state.repository
     with repository.db.connect() as conn:
