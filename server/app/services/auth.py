@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHash, VerificationError
+
+from ..errors import Conflict, Unauthorized
+from ..repository import Repository
+from ..schemas import RegisterIn
+
+PASSWORD_HASHER = PasswordHasher()
+SESSION_DAYS = 30
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class AuthService:
+    def __init__(self, repository: Repository, session_secret: str):
+        self.repository = repository
+        self.accounts = repository.accounts
+        self.session_secret = session_secret
+
+    def register(self, payload: RegisterIn) -> tuple[dict, str]:
+        timestamp = now_iso()
+        user = {
+            "id": f"user-{uuid.uuid4().hex}", "handle": payload.handle,
+            "display_name": payload.display_name, "bio": payload.bio,
+            "created_at": timestamp, "updated_at": timestamp,
+        }
+        password_hash = PASSWORD_HASHER.hash(payload.password)
+        with self.repository.db.transaction() as conn:
+            if self.accounts.handle_exists(conn, payload.handle):
+                raise Conflict("handle already exists")
+            self.accounts.insert_user(conn, user)
+            self.accounts.insert_account(conn, user["id"], password_hash, timestamp)
+            token = self._create_session(conn, user["id"])
+        return user, token
+
+    def login(self, handle: str, password: str) -> tuple[dict, str]:
+        with self.repository.db.connect() as conn:
+            account = self.accounts.get_account(conn, handle)
+        if account is None:
+            raise Unauthorized("invalid handle or password")
+        try:
+            PASSWORD_HASHER.verify(account["password_hash"], password)
+        except (InvalidHash, VerificationError) as exc:
+            raise Unauthorized("invalid handle or password") from exc
+        new_hash = PASSWORD_HASHER.hash(password) if PASSWORD_HASHER.check_needs_rehash(account["password_hash"]) else None
+        with self.repository.db.transaction() as conn:
+            if new_hash:
+                self.accounts.update_password(conn, account["id"], new_hash)
+            token = self._create_session(conn, account["id"])
+        account.pop("password_hash")
+        return account, token
+
+    def _token_hash(self, token: str) -> str:
+        return hmac.new(self.session_secret.encode(), token.encode(), hashlib.sha256).hexdigest()
+
+    def _create_session(self, conn, user_id: str) -> str:
+        token = secrets.token_urlsafe(32)
+        timestamp = now_iso()
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)).isoformat()
+        self.accounts.insert_session(conn, user_id, self._token_hash(token), expires_at, timestamp)
+        return token
+
+    def user_for_session(self, token: str | None) -> dict | None:
+        if not token or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", token):
+            return None
+        with self.repository.db.connect() as conn:
+            return self.accounts.user_for_session(conn, self._token_hash(token), now_iso())
+
+    def logout(self, token: str | None) -> None:
+        if token and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", token):
+            with self.repository.db.transaction() as conn:
+                self.accounts.delete_session(conn, self._token_hash(token))
