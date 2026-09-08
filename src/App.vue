@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { seedStories } from './data/catalog'
-import { branchDepth, branchLineage, directForkCount, nodeSignals, nodeStoryId, rankNodes, storyNodes } from './platform'
-import { clearState, createNode, loadState, saveState } from './storage'
-import { createProject, parseProject, validateStory } from './storyTools'
+import { branchDepth, branchLineage, directForkCount, nodeStoryId, rankNodes } from './platform'
+import { createLocalStorySource, loadLocalState, localStateWarning } from './adapters/localStorySource'
+import { useReader } from './composables/useReader'
+import RouteChoices from './components/RouteChoices.vue'
+import ComposerFields from './components/ComposerFields.vue'
+import { validateStory } from './storyTools'
 import type {
   RankingMode,
   SavedState,
@@ -15,14 +17,16 @@ import type {
 type Screen = 'home' | 'reader' | 'tree' | 'studio'
 type GraphItem = { node: StoryNode; depth: number; x: number; y: number }
 
-const saved = reactive<SavedState>(loadState())
+const saved = reactive<SavedState>(loadLocalState())
+const source = createLocalStorySource(saved)
+const seedStories = source.bundles
 
 function bundleFor(storyId: string): StoryBundle {
-  return seedStories.find((item) => item.meta.id === storyId) ?? seedStories[0]
+  return source.bundleFor(storyId)
 }
 
 function nodesFor(storyId: string): StoryNode[] {
-  return storyNodes(bundleFor(storyId), saved.customNodes)
+  return source.getAllNodes(storyId)
 }
 
 function safeProgress(storyId: string) {
@@ -38,12 +42,12 @@ function safeProgress(storyId: string) {
 const initialStoryId = seedStories.some((item) => item.meta.id === saved.activeStoryId)
   ? saved.activeStoryId
   : seedStories[0].meta.id
+saved.activeStoryId = initialStoryId
 const initialProgress = safeProgress(initialStoryId)
 
 const screen = ref<Screen>('home')
-const activeStoryId = ref(initialStoryId)
-const currentId = ref(initialProgress.currentNodeId)
-const path = ref<string[]>(initialProgress.path)
+const reader = useReader({ storyId: initialStoryId, ...initialProgress })
+const { storyId: activeStoryId, currentId, path } = reader
 const composerOpen = ref(false)
 const editingId = ref<string | null>(null)
 const toast = ref('')
@@ -57,16 +61,11 @@ const profileDraft = reactive({
 
 const activeBundle = computed(() => bundleFor(activeStoryId.value))
 const activeMeta = computed(() => activeBundle.value.meta)
-const allNodes = computed(() => storyNodes(activeBundle.value, saved.customNodes))
+const allNodes = computed(() => source.getAllNodes(activeStoryId.value))
 const nodeMap = computed(() => new Map(allNodes.value.map((node) => [node.id, node])))
 const current = computed(() => nodeMap.value.get(currentId.value) ?? activeBundle.value.nodes[0])
 const children = computed(() =>
-  rankNodes(
-    allNodes.value.filter((node) => node.parentId === current.value.id),
-    saved.rankingMode,
-    saved.likedNodeIds,
-    saved.signals,
-  ),
+  source.listChoices(activeStoryId.value, current.value.id, saved.rankingMode),
 )
 const pathNodes = computed(() => path.value.map((id) => nodeMap.value.get(id)).filter(Boolean) as StoryNode[])
 const currentLineage = computed(() => branchLineage(current.value, nodeMap.value))
@@ -119,11 +118,11 @@ const graphEdges = computed(() =>
 )
 
 function likes(node: StoryNode) {
-  return node.likes + (saved.likedNodeIds.includes(node.id) ? 1 : 0)
+  return source.likes(node)
 }
 
 function signals(node: StoryNode) {
-  return nodeSignals(node, saved.signals)
+  return source.signals(node)
 }
 
 function kindLabel(node: StoryNode) {
@@ -135,7 +134,7 @@ function authorLabel(node: StoryNode) {
 }
 
 function storyStats(bundle: StoryBundle) {
-  const nodes = storyNodes(bundle, saved.customNodes)
+  const nodes = source.getAllNodes(bundle.meta.id)
   return {
     nodes: nodes.length,
     community: nodes.filter((node) => node.kind === 'community').length,
@@ -164,14 +163,12 @@ function persistProgress() {
     path: [...path.value],
     updatedAt: new Date().toISOString(),
   }
-  saveState(saved)
+  source.persist()
 }
 
 function resetStoryPosition(storyId: string) {
   const bundle = bundleFor(storyId)
-  activeStoryId.value = storyId
-  currentId.value = bundle.meta.rootId
-  path.value = [bundle.meta.rootId]
+  reader.openStory(storyId, bundle.meta.rootId)
 }
 
 function openStory(storyId: string, resumePreferred = false) {
@@ -179,8 +176,7 @@ function openStory(storyId: string, resumePreferred = false) {
   saved.activeStoryId = storyId
   if (resumePreferred && saved.progressByStory[storyId]) {
     const progress = safeProgress(storyId)
-    currentId.value = progress.currentNodeId
-    path.value = progress.path
+    reader.openStory(storyId, bundleFor(storyId).meta.rootId, progress)
   } else {
     resetStoryPosition(storyId)
   }
@@ -194,37 +190,30 @@ function resume() {
 }
 
 function visit(node: StoryNode) {
-  const index = path.value.indexOf(node.id)
-  path.value = index >= 0 ? path.value.slice(0, index + 1) : [...path.value, node.id]
-  currentId.value = node.id
-  const signal = saved.signals[node.id] ?? { plays: 0, completions: 0 }
-  signal.plays += 1
-  if (node.ending) signal.completions += 1
-  saved.signals[node.id] = signal
+  reader.visit(node)
+  source.events({ storyId: activeStoryId.value, nodeId: node.id, eventType: 'play' })
+  if (node.ending) source.events({ storyId: activeStoryId.value, nodeId: node.id, eventType: 'complete' })
   screen.value = 'reader'
   persistProgress()
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 function back() {
-  if (path.value.length <= 1) {
+  if (!reader.back()) {
     screen.value = 'home'
     return
   }
-  path.value = path.value.slice(0, -1)
-  currentId.value = path.value[path.value.length - 1]
   persistProgress()
 }
 
 function jump(index: number) {
-  path.value = path.value.slice(0, index + 1)
-  currentId.value = path.value[index]
+  reader.jump(index)
   persistProgress()
 }
 
 function setRanking(mode: RankingMode) {
   saved.rankingMode = mode
-  saveState(saved)
+  source.persist()
 }
 
 function openComposer(node?: StoryNode) {
@@ -259,32 +248,27 @@ function publish() {
     node.ending = draft.ending
     node.author = saved.profile.displayName
     node.authorId = saved.profile.id
-    saveState(saved)
+    source.persist()
     composerOpen.value = false
     notify('路线修改已保存。')
     return
   }
 
-  const node = createNode({
+  const node = source.publish({
     storyId: activeStoryId.value,
-    parent: current.value,
+    parentId: current.value.id,
     title: draft.title,
     choiceLabel: draft.choiceLabel,
     body: draft.body,
-    profile: saved.profile,
+    ending: draft.ending,
   })
-  node.ending = draft.ending
-  saved.customNodes.push(node)
-  saveState(saved)
   composerOpen.value = false
   notify('新路线已发布到本地社区图。')
   visit(node)
 }
 
 function toggleLike(node: StoryNode) {
-  const index = saved.likedNodeIds.indexOf(node.id)
-  index >= 0 ? saved.likedNodeIds.splice(index, 1) : saved.likedNodeIds.push(node.id)
-  saveState(saved)
+  source.like(activeStoryId.value, node.id, !saved.likedNodeIds.includes(node.id))
 }
 
 function saveProfile() {
@@ -300,7 +284,7 @@ function saveProfile() {
   for (const node of saved.customNodes) {
     if (node.authorId === saved.profile.id) node.author = displayName
   }
-  saveState(saved)
+  source.persist()
   notify('创作者身份已保存。')
 }
 
@@ -344,7 +328,7 @@ function removeCustomBranch(node: StoryNode) {
 }
 
 function exportStory() {
-  const payload = JSON.stringify(createProject(activeMeta.value, allNodes.value), null, 2)
+  const payload = source.exportProject(activeStoryId.value)
   const blob = new Blob([payload], { type: 'application/json;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -368,21 +352,8 @@ async function importStory(event: Event) {
   if (!file) return
 
   try {
-    const project = parseProject(await file.text())
-    if (project.meta.id !== activeStoryId.value) throw new Error('故事 ID 与当前作品不一致')
-
-    const seedIds = new Set(activeBundle.value.nodes.map((node) => node.id))
-    const imported = project.nodes
-      .filter((node) => !seedIds.has(node.id))
-      .map((node) => ({ ...node, storyId: activeStoryId.value }))
-    const allowedIds = new Set([...seedIds, ...imported.map((node) => node.id)])
-    const safeImported = imported.filter((node) => node.parentId && allowedIds.has(node.parentId))
-    const currentStoryNodes = new Map(customNodes.value.map((node) => [node.id, node]))
-    safeImported.forEach((node) => currentStoryNodes.set(node.id, node))
-    const otherStories = saved.customNodes.filter((node) => nodeStoryId(node) !== activeStoryId.value)
-    saved.customNodes = [...otherStories, ...currentStoryNodes.values()]
-    saveState(saved)
-    notify(`已导入 ${safeImported.length} 条社区路线。`)
+    const count = source.importProject(await file.text(), activeStoryId.value)
+    notify(`已导入 ${count} 条社区路线。`)
   } catch (error) {
     notify(error instanceof Error ? error.message : '导入失败。')
   }
@@ -390,9 +361,8 @@ async function importStory(event: Event) {
 
 function resetAll() {
   if (!window.confirm('清除所有故事的本地路线、点赞、身份和阅读进度？')) return
-  clearState()
-  const fresh = loadState()
-  Object.assign(saved, fresh)
+  source.reset()
+  const fresh = saved
   Object.assign(profileDraft, {
     displayName: fresh.profile.displayName,
     handle: fresh.profile.handle,
@@ -423,6 +393,8 @@ function notify(message: string) {
     if (toast.value === message) toast.value = ''
   }, 2400)
 }
+
+if (localStateWarning()) notify(localStateWarning())
 </script>
 
 <template>
@@ -535,17 +507,12 @@ function notify(message: string) {
           <div class="ranking-bar">
             <span>路线排序</span>
             <button :class="{ active: saved.rankingMode === 'hot' }" type="button" @click="setRanking('hot')">热门</button>
-            <button :class="{ active: saved.rankingMode === 'new' }" type="button" @click="setRanking('new')">最新</button>
+            <button :class="{ active: saved.rankingMode === 'newest' }" type="button" @click="setRanking('newest')">最新</button>
             <button :class="{ active: saved.rankingMode === 'canon' }" type="button" @click="setRanking('canon')">官方优先</button>
           </div>
-          <button v-for="node in children" :key="node.id" :class="['choice', node.kind]" type="button" @click="visit(node)">
-            <span class="arrow">{{ node.kind === 'canon' ? '→' : '↗' }}</span>
-            <span>
-              <b>{{ node.choiceLabel }}</b>
-              <small>{{ kindLabel(node) }} · {{ authorLabel(node) }} · ♥ {{ formatNumber(likes(node)) }} · ▶ {{ formatNumber(signals(node).plays) }}</small>
-            </span>
-            <i>›</i>
-          </button>
+          <RouteChoices :nodes="children" @visit="visit">
+            <template #metadata="{ node }">{{ kindLabel(node) }} · {{ authorLabel(node) }} · ♥ {{ formatNumber(likes(node)) }} · ▶ {{ formatNumber(signals(node).plays) }}</template>
+          </RouteChoices>
         </section>
         <section v-else class="ending"><small>CURRENT ENDING</small><h2>这条路线暂时走到这里。</h2><p>结局也可以成为新的 branch point。</p></section>
 
@@ -681,10 +648,7 @@ function notify(message: string) {
           <span>来源 {{ current.title }}</span>
           <span>预计深度 D{{ branchDepth(current) + 1 }}</span>
         </div>
-        <label><span>路线名</span><input v-model="draft.title" maxlength="32" placeholder="例如：她没有上车" /></label>
-        <label><span>玩家看到的选择</span><input v-model="draft.choiceLabel" maxlength="48" placeholder="例如：冲过去叫住她" /></label>
-        <label><span>接下来发生什么？</span><textarea v-model="draft.body" maxlength="1200" rows="8" placeholder="写下这条路线的第一段剧情……"></textarea><small>{{ draft.body.length }} / 1200</small></label>
-        <label class="check"><input v-model="draft.ending" type="checkbox" /><span>这是一个结局节点</span></label>
+        <ComposerFields :model-value="draft" @update:model-value="Object.assign(draft, $event)" />
         <p class="note">当前仍是 local-first MVP。身份、互动量和 provenance 都已进入数据模型，下一步可直接换成后端持久化。</p>
         <button class="primary full" type="submit">{{ editingId ? '保存修改' : '发布路线并进入' }}</button>
       </form>

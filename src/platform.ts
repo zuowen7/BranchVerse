@@ -33,16 +33,14 @@ export function popularityScore(
   node: StoryNode,
   likedNodeIds: string[],
   localSignals: Record<string, NodeSignals>,
+  now = Date.now(),
 ): number {
   const signals = nodeSignals(node, localSignals)
   const likes = node.likes + (likedNodeIds.includes(node.id) ? 1 : 0)
-  const completionRate = signals.plays > 0 ? signals.completions / signals.plays : 0
-  const freshnessDays = Math.max(
-    0,
-    (Date.now() - new Date(node.createdAt).getTime()) / 86_400_000,
-  )
-  const freshness = Math.max(0, 14 - freshnessDays)
-  return likes * 4 + Math.log10(signals.plays + 10) * 120 + completionRate * 600 + freshness * 8
+  const completionRate = signals.completions / Math.max(1, signals.plays)
+  const timestamp = new Date(node.createdAt).getTime()
+  const ageHours = Number.isFinite(timestamp) ? Math.max(0, (now - timestamp) / 3_600_000) : 0
+  return Number((likes * 4 + signals.plays * 1.2 + signals.completions * 3 + completionRate * 20 + 12 / Math.sqrt(ageHours + 4)).toFixed(3))
 }
 
 export function rankNodes(
@@ -50,27 +48,29 @@ export function rankNodes(
   mode: RankingMode,
   likedNodeIds: string[],
   localSignals: Record<string, NodeSignals>,
+  now = Date.now(),
 ): StoryNode[] {
   return [...nodes].sort((a, b) => {
+    const idOrder = a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     if (mode === 'canon') {
       if (a.kind === 'canon' && b.kind !== 'canon') return -1
       if (a.kind !== 'canon' && b.kind === 'canon') return 1
-      return popularityScore(b, likedNodeIds, localSignals) - popularityScore(a, likedNodeIds, localSignals)
+      return popularityScore(b, likedNodeIds, localSignals, now) - popularityScore(a, likedNodeIds, localSignals, now) || idOrder
     }
-    if (mode === 'new') {
-      return b.createdAt.localeCompare(a.createdAt)
+    if (mode === 'newest') {
+      return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0) || idOrder
     }
-    return popularityScore(b, likedNodeIds, localSignals) - popularityScore(a, likedNodeIds, localSignals)
+    return popularityScore(b, likedNodeIds, localSignals, now) - popularityScore(a, likedNodeIds, localSignals, now) || idOrder
   })
 }
 
 export function branchLineage(node: StoryNode, nodeMap: Map<string, StoryNode>): StoryNode[] {
   const lineage: StoryNode[] = []
   let cursor: StoryNode | undefined = node
-  const seen = new Set<string>()
+  const seen = new Set<string>([node.id])
 
-  while (cursor?.provenance?.branchedFromNodeId) {
-    const parent = nodeMap.get(cursor.provenance.branchedFromNodeId)
+  while (cursor?.parentId) {
+    const parent = nodeMap.get(cursor.parentId)
     if (!parent || seen.has(parent.id)) break
     lineage.unshift(parent)
     seen.add(parent.id)

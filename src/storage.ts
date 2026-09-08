@@ -6,11 +6,20 @@ import type {
   SavedState,
   StoryNode,
 } from './types'
+import { seedStories } from './data/catalog'
+import { assertReadingGraph, normalizeRoutes } from './domain/routes'
 
-const STORAGE_KEY = 'branchverse:mvp:v3'
+const STORAGE_KEY = 'branchverse:mvp:v4'
+const LEGACY_V3_KEY = 'branchverse:mvp:v3'
 const LEGACY_V2_KEY = 'branchverse:mvp:v2'
 const LEGACY_V1_KEY = 'branchverse:mvp:v1'
 const DEFAULT_STORY = 'last-train'
+let loadWarning = ''
+let unreadableSnapshot: string | null = null
+
+export function stateLoadWarning(): string {
+  return loadWarning
+}
 
 function defaultProfile(): CreatorProfile {
   return {
@@ -79,7 +88,13 @@ function normalizeSignals(value: unknown): Record<string, NodeSignals> {
   return result
 }
 
-function normalizeNode(node: StoryNode): StoryNode {
+function normalizeNode(value: unknown): StoryNode {
+  if (!value || typeof value !== 'object') throw new Error('本地路线结构不完整')
+  const node = value as StoryNode
+  if (typeof node.id !== 'string' || typeof node.title !== 'string' || typeof node.body !== 'string' ||
+      typeof node.choiceLabel !== 'string' || typeof node.author !== 'string' ||
+      (node.parentId !== null && typeof node.parentId !== 'string') ||
+      !['canon', 'community', 'personal'].includes(node.kind)) throw new Error('本地路线结构不完整')
   return {
     ...node,
     storyId: node.storyId ?? DEFAULT_STORY,
@@ -87,8 +102,9 @@ function normalizeNode(node: StoryNode): StoryNode {
 }
 
 function normalizeState(value: unknown): SavedState {
-  const parsed = (value && typeof value === 'object' ? value : {}) as Partial<SavedState> & {
+  const parsed = (value && typeof value === 'object' ? value : {}) as Omit<Partial<SavedState>, 'rankingMode'> & {
     progress?: ReadingProgress | null
+    rankingMode?: string
   }
   const progressByStory: Record<string, ReadingProgress> = {}
   if (parsed.progressByStory && typeof parsed.progressByStory === 'object') {
@@ -101,7 +117,8 @@ function normalizeState(value: unknown): SavedState {
   if (legacyProgress && !progressByStory[DEFAULT_STORY]) progressByStory[DEFAULT_STORY] = legacyProgress
 
   const rankingMode: RankingMode =
-    parsed.rankingMode === 'new' || parsed.rankingMode === 'canon' || parsed.rankingMode === 'hot'
+    parsed.rankingMode === 'new' ? 'newest' :
+    parsed.rankingMode === 'newest' || parsed.rankingMode === 'canon' || parsed.rankingMode === 'hot'
       ? parsed.rankingMode
       : 'hot'
 
@@ -119,31 +136,64 @@ function normalizeState(value: unknown): SavedState {
 }
 
 export function loadState(): SavedState {
+  loadWarning = ''
+  unreadableSnapshot = null
   try {
-    const current = localStorage.getItem(STORAGE_KEY)
-    if (current) return normalizeState(JSON.parse(current))
-
-    for (const key of [LEGACY_V2_KEY, LEGACY_V1_KEY]) {
+    for (const key of [STORAGE_KEY, LEGACY_V3_KEY, LEGACY_V2_KEY, LEGACY_V1_KEY]) {
       const raw = localStorage.getItem(key)
       if (!raw) continue
-      const migrated = normalizeState(JSON.parse(raw))
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
-      return migrated
+      try {
+        const migrated = normalizeState(JSON.parse(raw))
+        const seeds = seedStories.flatMap((story) => story.nodes)
+        const combined = [...seeds, ...migrated.customNodes]
+        try {
+          assertReadingGraph(combined)
+          const corrected = normalizeRoutes(combined)
+          migrated.customNodes = corrected.slice(seeds.length)
+        } catch {
+          // Keep damaged components intact; the studio can surface them for repair.
+          migrated.customNodes = normalizeRoutes(combined, false).slice(seeds.length)
+          loadWarning = '发现本地路线连接异常，原数据已保留，可在创作台检查并导出。'
+          return migrated
+        }
+        if (key !== STORAGE_KEY) {
+          try {
+            // Never delete or overwrite the original during an upgrade.
+            if (localStorage.getItem(`${key}:backup`) === null) localStorage.setItem(`${key}:backup`, raw)
+            saveState(migrated)
+          } catch {
+            loadWarning = '本地升级尚未保存，旧数据仍保留。请释放浏览器存储空间后重试。'
+          }
+        }
+        return migrated
+      } catch {
+        if (key === STORAGE_KEY) unreadableSnapshot = raw
+        loadWarning = '部分本地存档无法读取，原始数据仍保留，未覆盖旧存档。'
+      }
     }
     return emptyState()
   } catch {
+    loadWarning = '浏览器暂不允许读取本地存档。'
     return emptyState()
   }
 }
 
 export function saveState(state: SavedState): void {
+  if (unreadableSnapshot !== null) {
+    // Do not overwrite an unreadable current-version file while falling back to
+    // an older version. A failed recovery backup must also prevent the new write.
+    localStorage.setItem(`${STORAGE_KEY}:recovery:${crypto.randomUUID()}`, unreadableSnapshot)
+    unreadableSnapshot = null
+  }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
 }
 
 export function clearState(): void {
-  localStorage.removeItem(STORAGE_KEY)
-  localStorage.removeItem(LEGACY_V2_KEY)
-  localStorage.removeItem(LEGACY_V1_KEY)
+  unreadableSnapshot = null
+  for (const key of [STORAGE_KEY, LEGACY_V3_KEY, LEGACY_V2_KEY, LEGACY_V1_KEY]) {
+    localStorage.removeItem(key)
+    localStorage.removeItem(`${key}:backup`)
+  }
 }
 
 export function createNode(input: {

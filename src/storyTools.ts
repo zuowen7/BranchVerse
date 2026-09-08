@@ -1,9 +1,16 @@
 import type { StoryMeta, StoryNode, StoryProject, ValidationIssue } from './types'
+import { assertReadingGraph, normalizeRoutes } from './domain/routes'
 
 export function validateStory(meta: StoryMeta, nodes: StoryNode[]): ValidationIssue[] {
   const issues: ValidationIssue[] = []
   const ids = new Set<string>()
   const nodeMap = new Map(nodes.map((node) => [node.id, node]))
+  try {
+    assertReadingGraph(nodes)
+    normalizeRoutes(nodes)
+  } catch (error) {
+    issues.push({ level: 'error', code: 'invalid-graph', message: error instanceof Error ? error.message : '故事连接无效' })
+  }
 
   for (const node of nodes) {
     if (ids.has(node.id)) {
@@ -122,5 +129,20 @@ export function parseProject(raw: string): StoryProject {
   if (!parsed.meta || !Array.isArray(parsed.nodes)) {
     throw new Error('故事文件结构不完整')
   }
-  return parsed as StoryProject
+  const meta = parsed.meta
+  if (typeof meta.id !== 'string' || typeof meta.rootId !== 'string' || typeof meta.title !== 'string' ||
+      typeof meta.description !== 'string' || !Array.isArray(meta.tags)) throw new Error('故事文件信息不完整')
+  const nodes = parsed.nodes.map((value) => {
+    if (!value || typeof value !== 'object') throw new Error('故事节点结构不完整')
+    const node = value as StoryNode
+    if (typeof node.id !== 'string' || typeof node.title !== 'string' || typeof node.body !== 'string' ||
+        typeof node.choiceLabel !== 'string' || typeof node.author !== 'string' ||
+        (node.parentId !== null && typeof node.parentId !== 'string') ||
+        !['canon', 'community', 'personal'].includes(node.kind)) throw new Error('故事节点结构不完整')
+    if (node.storyId && node.storyId !== meta.id) throw new Error(`节点属于其他故事：${node.id}`)
+    return { ...node, storyId: meta.id }
+  })
+  if (!nodes.some((node) => node.id === meta.rootId)) throw new Error('故事入口不存在')
+  assertReadingGraph(nodes)
+  return { ...parsed, meta, nodes: normalizeRoutes(nodes) } as StoryProject
 }

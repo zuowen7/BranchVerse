@@ -21,7 +21,7 @@ Most users only need to **watch / read / choose**. A smaller creator group exten
 
 ## Current status
 
-**v0.5 — local-first product + authenticated community preview**
+**v0.6 — unified local/community foundation**
 
 The repository includes:
 
@@ -37,14 +37,16 @@ The repository includes:
 - public registration and server-owned password sessions;
 - server-authoritative provenance, likes, plays and completions;
 - shared community preview at `/?mode=community`;
-- GitHub Actions for both web build and API tests.
+- shared reader navigation, route choices and composer controls;
+- versioned, backed-up data migrations and retry-safe publication;
+- GitHub Actions for frontend tests, production build and API tests.
 
 ## Run the original local-first product
 
 Requirements: Node.js 20+ and npm.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -73,7 +75,13 @@ Swagger UI is available at `http://127.0.0.1:8000/docs`.
 
 The backend database defaults to `server/data/branchverse.db`. Two demo story worlds are seeded automatically on an empty database.
 
-Community v0.5 supports public account registration. Readers may browse without an account; publishing a route and liking require login. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the service, and set `BRANCHVERSE_COOKIE_SECURE=1` when serving over HTTPS.
+Readers may browse public stories without an account; publishing, creating a story and liking require login. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the service, and set `BRANCHVERSE_COOKIE_SECURE=1` when serving over HTTPS. Sessions last 30 days.
+
+The frontend defaults to same-origin `/api/v1`. Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`, so a page opened at `localhost:5173` keeps its session cookie on `localhost`. Remove an old absolute `VITE_BRANCHVERSE_API_URL` override to use this default. For deployment, serve the frontend and reverse-proxy those two paths under the same HTTPS domain. Explicit API URL and CORS configuration remain supported; browsers may restrict cookies across different sites.
+
+`.env.example` documents both frontend and backend settings. Vite reads a root `.env` automatically; the backend reads process environment variables, not that file. See [server/README.md](server/README.md) for shell examples and migration recovery.
+
+Unlisted stories do not appear in the catalog and can be opened at `/?mode=community&story=STORY_ID` (optionally `&node=NODE_ID`). Private stories are visible only to their owner. Existing personal routes are visible only to their author, subject to story access; new personal routes are not enabled.
 
 ## Why provenance matters
 
@@ -92,7 +100,9 @@ was the source already another community branch?
 what is the branch root/depth?
 ```
 
-In v0.4 those remix fields are derived on the server. Clients cannot claim a fake branch root or depth.
+Each creation is an independent one-node route. For official → A → B, A's route root is A and B's is B; B's creation source is A and its depth is 2. `parent_id` connects reading choices, `branched_from_node_id` records the creation source, and `branch_root_node_id` identifies that route's first node. Local creation, import, migrations and server publication share this rule.
+
+Existing IDs, prose, authors, likes and reading progress are preserved. Backend migration runs at startup, backs up existing databases first, and rolls back/stops on invalid data. Local v1–v3 storage and version-1 `branchverse.story` files remain supported; the new local state uses v4, retaining the original storage and backup during upgrade.
 
 ## Repository structure
 
@@ -102,6 +112,10 @@ src/
   CommunityApp.vue      # server-backed two-user preview
   communityApi.ts       # typed API boundary
   community.css
+  adapters/             # local storage and API domain adapters
+  composables/          # shared navigation and community session workflow
+  components/           # shared choice list and composer fields
+  domain/               # route rules and data-source contract
   data/
   platform.ts
   storage.ts
@@ -114,13 +128,27 @@ server/
     schemas.py
     seed.py
     config.py
+    routers/            # auth, stories, interactions HTTP boundaries
+    services/           # access policies, sessions, route rules and transactions
   tests/
   requirements.txt
 docs/
   references.md
   platform-v0.3.md
   backend-v0.4.md
+  architecture-v0.6.md
 ```
+
+## Verify
+
+```bash
+npm test
+npm run build
+cd server
+python -m pytest -q
+```
+
+The Python and TypeScript rule tests use `tests/fixtures/narrative-contract.json` as the same ancestry/ranking fixture. See [v0.6 architecture and acceptance notes](docs/architecture-v0.6.md).
 
 ## Product principles
 
@@ -141,8 +169,7 @@ We studied interaction and architecture patterns in ink/Inky, Twine, Monologue, 
 
 The next milestone is to harden community sync:
 
-- real authentication/session ownership;
-- offline outbox + retry/idempotency;
+- full offline synchronization/outbox (publication retries are already idempotent);
 - creator pages and follows;
 - moderation/content permissions;
 - versioned edits instead of mutable branch text;

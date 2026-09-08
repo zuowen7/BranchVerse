@@ -1,28 +1,9 @@
 import { demoStory, seedNodes } from './demoStory'
 import type { StoryBundle, StoryNode } from '../types'
+import { normalizeRoutes } from '../domain/routes'
 
 function withSeedProvenance(nodes: StoryNode[]): StoryNode[] {
-  const map = new Map(nodes.map((node) => [node.id, node]))
-  return nodes.map((node) => {
-    if (node.kind === 'canon' || !node.parentId) return node
-    const parent = map.get(node.parentId)
-    let depth = 1
-    let cursor = parent
-    while (cursor && cursor.kind !== 'canon') {
-      depth += 1
-      cursor = cursor.parentId ? map.get(cursor.parentId) : undefined
-    }
-    return {
-      ...node,
-      provenance: {
-        branchedFromNodeId: node.parentId,
-        branchedFromAuthorId: parent?.authorId,
-        branchedFromBranchRootId: parent && parent.kind !== 'canon' ? parent.id : undefined,
-        branchRootId: node.id,
-        depth,
-      },
-    }
-  })
+  return normalizeRoutes(nodes)
 }
 
 const enrichedLastTrainBase: StoryNode[] = seedNodes.map((node) => ({

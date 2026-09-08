@@ -1,5 +1,5 @@
 export type RouteKind = 'canon' | 'community' | 'personal'
-export type RankingMode = 'hot' | 'new' | 'canon'
+export type RankingMode = 'hot' | 'newest' | 'canon'
 
 export interface CreatorProfile {
   id: string
@@ -38,6 +38,8 @@ export interface StoryNode {
   createdAt: string
   ending?: boolean
   provenance?: BranchProvenance
+  viewerHasLiked?: boolean
+  hotScore?: number
 }
 
 export interface StoryMeta {
@@ -49,6 +51,11 @@ export interface StoryMeta {
   rootId: string
   creator?: string
   releaseLabel?: string
+  ownerId?: string
+  visibility?: 'public' | 'unlisted' | 'private'
+  nodeCount?: number
+  communityCount?: number
+  plays?: number
 }
 
 export interface StoryBundle {
