@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import load_settings
 from .database import Database
@@ -16,7 +18,30 @@ from .routers import auth, interactions, stories
 from .seed import seed_demo
 from .services.auth import AuthService
 from .services.interactions import InteractionService
+from .services.rate_limit import RateLimitPolicy, SlidingWindowLimiter
 from .services.stories import StoryService
+
+
+def resolve_static_dir() -> Path | None:
+    """Locate a built frontend directory, if one is deployed alongside the API.
+
+    Production images ship `dist/` next to the package. A repository checkout has it at
+    the project root. When neither exists the API stays API-only, so local development
+    and tests keep using the Vite dev server with its `/api` proxy.
+    """
+    here = Path(__file__).resolve()
+    candidates: list[Path] = []
+    configured = os.getenv("BRANCHVERSE_STATIC_DIR")
+    if configured:
+        candidates.append(Path(configured).expanduser())
+    # The package directory and the two levels above it: `server/app` -> `server` ->
+    # repository root in a checkout, or `/app` in the image. Slicing the parents
+    # avoids the IndexError that a bare `parents[2]` raises on a shallow path.
+    candidates.extend(parent / "dist" for parent in list(here.parents)[:3])
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate
+    return None
 
 
 def create_app(database_path: Path | str | None = None, seed: bool | None = None) -> FastAPI:
@@ -31,17 +56,28 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
             seed_demo(repository)
         yield
 
+    # Documentation routes are absent rather than forbidden when disabled, so there is
+    # nothing left to fingerprint. See docs/security-hardening.md.
     app = FastAPI(
         title="BranchVerse Community API",
         version="0.6.0",
         description="Minimal server-backed community layer for branching stories.",
         lifespan=lifespan,
+        docs_url="/docs" if settings.docs_enabled else None,
+        redoc_url="/redoc" if settings.docs_enabled else None,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
     )
     app.state.repository = repository
     app.state.settings = settings
     app.state.auth = AuthService(repository, settings.session_secret)
     app.state.stories = StoryService(repository)
     app.state.interactions = InteractionService(repository, app.state.stories)
+    app.state.auth_limiter = SlidingWindowLimiter(
+        RateLimitPolicy(
+            limit=settings.auth_rate_limit_attempts,
+            window_seconds=settings.auth_rate_limit_window_seconds,
+        )
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
@@ -52,7 +88,12 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
 
     @app.exception_handler(BusinessError)
     async def business_error(request: Request, exc: BusinessError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
+        # `headers` carries `Retry-After` for throttled requests.
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": str(exc)},
+            headers=exc.headers or None,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -67,6 +108,13 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     app.include_router(auth.router)
     app.include_router(stories.router)
     app.include_router(interactions.router)
+
+    # Mounted last so the API routers above always win; only the remaining paths
+    # fall through to the single-page frontend.
+    static_dir = resolve_static_dir()
+    if static_dir is not None:
+        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
+
     return app
 
 

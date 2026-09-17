@@ -1,0 +1,48 @@
+# Self-hosted deployment: Caddy terminates TLS, BranchVerse runs as one container.
+# Create a .env next to this file with DOMAIN and BRANCHVERSE_SESSION_SECRET.
+# See docs/deployment.md.
+
+services:
+  branchverse:
+    build: .
+    image: branchverse:latest
+    restart: unless-stopped
+    environment:
+      BRANCHVERSE_SESSION_SECRET: ${BRANCHVERSE_SESSION_SECRET:?set a long random value in .env}
+      BRANCHVERSE_DB_PATH: /app/data/branchverse.db
+      BRANCHVERSE_COOKIE_SECURE: "1"
+      BRANCHVERSE_DOCS_ENABLED: "0"
+      BRANCHVERSE_SEED_DEMO: ${BRANCHVERSE_SEED_DEMO:-1}
+      # Caddy is the only ingress and appends X-Forwarded-For, so the throttle can key
+      # on the real client. Without this every visitor would share one budget.
+      BRANCHVERSE_TRUST_PROXY: "1"
+      BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS: ${BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS:-10}
+      BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS: ${BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS:-60}
+    volumes:
+      # Docker seeds a fresh named volume with the image's ownership (uid 10001), so the
+      # container never needs root. A volume created by an earlier root-owned build must
+      # be removed or chowned first. See docs/deployment.md.
+      - branchverse-data:/app/data
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set your domain in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      branchverse:
+        condition: service_healthy
+
+volumes:
+  branchverse-data:
+  caddy-data:
+  caddy-config:

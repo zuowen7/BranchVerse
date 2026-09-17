@@ -4,6 +4,10 @@
 class BusinessError(Exception):
     status_code = 400
 
+    def __init__(self, message: str = "", *, headers: dict[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.headers = headers or {}
+
 
 class NotFound(BusinessError):
     status_code = 404
@@ -23,3 +27,7 @@ class Conflict(BusinessError):
 
 class InvalidOperation(BusinessError):
     status_code = 400
+
+
+class TooManyRequests(BusinessError):
+    status_code = 429

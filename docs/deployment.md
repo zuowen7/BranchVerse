@@ -1,0 +1,181 @@
+# Deployment
+
+BranchVerse ships as **one image, one process**: `uvicorn` serves the built frontend
+(`dist/`) and the API (`/api/v1`, `/health`) under a **single origin**.
+
+That single-origin property is a hard requirement, not a preference. Sessions use an
+HttpOnly cookie and the frontend calls same-origin `/api/v1`; splitting the frontend onto
+a separate static host breaks login on modern browsers. Keep `/api/*` and `/health`
+pointing at this service under the same HTTPS domain.
+
+## Local development is unchanged
+
+`resolve_static_dir()` only mounts `dist/` when a built `index.html` exists. A clean
+checkout has none, so `npm run dev` keeps using the Vite dev server and its `/api` proxy.
+Building locally (`npm run build`) does make the API serve the frontend at `:8000` — that
+is the production behaviour, exercising it locally is intentional.
+
+## Option A — self-hosted Docker (compose + Caddy)
+
+1. Create `.env` next to `docker-compose.yml`:
+
+   ```bash
+   DOMAIN=stories.example.com
+   BRANCHVERSE_SESSION_SECRET=<long random value>
+   BRANCHVERSE_SEED_DEMO=1
+   ```
+
+   Generate the secret with either of these — never reuse the dev placeholder:
+
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   # or: openssl rand -base64 48
+   ```
+
+2. Point the `DOMAIN` DNS A record at the host, then:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Caddy obtains and renews the TLS certificate automatically.
+
+3. Verify:
+
+   ```bash
+   curl https://stories.example.com/health
+   ```
+
+The container runs as uid `10001`, never root. Docker seeds a fresh named volume with the
+image's ownership, so this works out of the box; a volume left behind by an earlier
+root-owned build must be recreated (`docker compose down -v`) or chowned. Testing the image
+locally over plain HTTP needs `BRANCHVERSE_COOKIE_SECURE=0`, otherwise the browser refuses
+to store the session cookie.
+
+`docker compose ps` reports health from the image's `HEALTHCHECK`, and Caddy waits for it
+before starting, so traffic never reaches a half-initialised database.
+
+## Option B — Railway / Render
+
+Both detect the `Dockerfile` automatically.
+
+- **Volume (mandatory).** Mount a persistent disk at `/app/data`. Without it the
+  filesystem is ephemeral and every deploy or restart wipes accounts, stories and likes.
+  Render calls this a Disk, Railway a Volume.
+- **Environment.** Set `BRANCHVERSE_SESSION_SECRET` (long random),
+  `BRANCHVERSE_COOKIE_SECURE=1`, and optionally `BRANCHVERSE_SEED_DEMO=0`.
+- **Port.** Expose `8000`.
+
+The image is the same one you would run yourself, so moving between self-hosting and a
+managed platform later costs nothing but a volume copy.
+
+CI builds the image and smoke-tests it on every push (`.github/workflows/build.yml`), so a
+Dockerfile that stopped building fails in CI rather than during your first deploy.
+
+## Environment variables
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `BRANCHVERSE_DB_PATH` | `/app/data/branchverse.db` | Put it inside the mounted volume. |
+| `BRANCHVERSE_STATIC_DIR` | auto-detected | Explicitly `/app/dist` in the image. |
+| `BRANCHVERSE_SESSION_SECRET` | dev placeholder | **Must** be set in production. Changing it invalidates all sessions. |
+| `BRANCHVERSE_COOKIE_SECURE` | `0` | Set `1` behind HTTPS. |
+| `BRANCHVERSE_CORS_ORIGINS` | localhost origins | Only needed for a separate API origin; list exact origins, never a wildcard. |
+| `BRANCHVERSE_SEED_DEMO` | `1` | Set `0` to skip demo stories on a fresh database. |
+| `BRANCHVERSE_DOCS_ENABLED` | `1` | Set `0` to remove `/docs`, `/redoc` and `/openapi.json`. **Required** with `COOKIE_SECURE=1`. |
+| `BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS` | `10` | Per-client attempts on register/login. `0` disables throttling. |
+| `BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the throttling window. |
+| `BRANCHVERSE_TRUST_PROXY` | `0` | Key the throttle on the right-most `X-Forwarded-For` entry. Set `1` behind exactly one trusted proxy. |
+
+The backend reads process environment variables; it does not load the root `.env`.
+Vite reads the root `.env` for `VITE_BRANCHVERSE_API_URL`, which should stay `/api/v1`.
+
+## Startup fails on unsafe configuration
+
+`validate_settings()` refuses to boot instead of warning, because a warning is easy to
+ignore and a crash is not:
+
+- **HTTPS with the placeholder secret.** `BRANCHVERSE_COOKIE_SECURE=1` combined with the
+  built-in `BRANCHVERSE_SESSION_SECRET` aborts startup. A publicly known signing key lets
+  anyone forge a session.
+- **HTTPS with public documentation.** `COOKIE_SECURE=1` combined with docs enabled aborts
+  startup; the API surface should not be free reconnaissance. The shipped image sets
+  `BRANCHVERSE_DOCS_ENABLED=0` for this reason.
+- **Wildcard CORS with credentials.** A `*` entry in `BRANCHVERSE_CORS_ORIGINS` aborts
+  startup, because credentialed requests are always enabled.
+- **An unusable throttle budget.** A negative attempt count, a non-numeric value, or a
+  zero-length window while throttling is on.
+
+All are evaluated at import time, so a misconfigured container exits immediately rather
+than serving traffic. Local development with `BRANCHVERSE_COOKIE_SECURE=0` is unaffected.
+
+## Auth throttling
+
+Register and login are limited per client address and answer `429` with `Retry-After`
+once the budget is spent. Two deployment details matter:
+
+- **Set `BRANCHVERSE_TRUST_PROXY=1` behind a proxy.** With it off, every visitor appears to
+  come from the proxy's address and shares one budget, so legitimate users lock each other
+  out. With it on, the right-most `X-Forwarded-For` entry is used, because a proxy appends
+  the connection it observed.
+- **The counter is per process and resets on restart.** Restarting the container is
+  therefore also a throttle reset. Acceptable at this scale; a multi-instance deployment
+  must move the counter to shared storage.
+
+The full threat model, interface contract and known limitations are in
+[security-hardening.md](security-hardening.md).
+
+## Persistence and backups
+
+The database is a single SQLite file in WAL mode. `Database.initialize()` backs it up
+before applying migrations, but that is **not** a substitute for scheduled backups.
+
+```bash
+docker compose exec -T branchverse python -c \
+  "import sqlite3; sqlite3.connect('/app/data/branchverse.db').backup(sqlite3.connect('/tmp/backup.db'))" \
+  && docker compose cp branchverse:/tmp/backup.db "./branchverse-$(date +%Y%m%dT%H%M%S).db"
+```
+
+Two deliberate choices here. Use SQLite's backup API rather than copying the file, because
+it captures the `-wal`/`-shm` state correctly. And stage the copy outside `/app/data`, so a
+backup never shares a disk with the database it is meant to protect. Move the result to
+storage on another machine.
+
+## SQLite limits you are accepting
+
+- **One writer at a time.** `Database.transaction()` uses `BEGIN IMMEDIATE` with a 10s
+  timeout. Extra processes turn concurrency into `database is locked` errors, which is
+  why the image pins `--workers 1`.
+- **No horizontal scaling.** Multiple instances cannot share this file. Scaling out means
+  moving to a managed Postgres first (see below).
+- **Keep the volume on local disk.** WAL is unreliable on network filesystems such as NFS.
+
+## Before a public launch
+
+v0.6 is a community preview, not a production identity platform. Decide explicitly on:
+
+- **Open registration.** Anyone can create an account and publish. There is no email
+  verification, password recovery, moderation or role system yet.
+- **Node creation is not throttled.** Only `register` and `login` are. A logged-in account
+  can still publish in a loop.
+- **Backups are not scheduled.** The command above is manual; wire it to a timer, and
+  restore from one backup once to prove it actually works.
+- **Monitoring.** Alert on `/health` and on volume free space.
+
+The image already runs as a non-root user, throttles the account endpoints, hides the API
+documentation, and refuses to start on an unsafe configuration — enforced rather than left
+to discipline.
+
+## Migrating to a managed Postgres (the L2 step)
+
+This is the real architectural boundary, and it is larger than a config change.
+`server/app/database.py` opens raw `sqlite3` connections, and the schema in `SCHEMA`
+plus the functions in `MIGRATIONS` use SQLite-specific DDL (`AUTOINCREMENT`, `PRAGMA`
+statements, `executescript` splitting on `;`). Expect to touch, at minimum:
+
+- `Database.connect()` / `Database.transaction()` — connection and transaction handling;
+- `SCHEMA` and `MIGRATIONS` — DDL and the backup/migration transaction logic;
+- `Repository` — any query relying on SQLite behaviour;
+- the startup migration path, which assumes a local file it can copy.
+
+Until then, one instance plus a backed-up SQLite file is the honest ceiling.

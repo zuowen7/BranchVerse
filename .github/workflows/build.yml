@@ -28,3 +28,27 @@ jobs:
       - run: pip install -r server/requirements.txt
       - run: PYTHONPATH=. pytest -q
         working-directory: server
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t branchverse:ci .
+      - name: Smoke test the published image
+        run: |
+          docker run -d --name branchverse -p 8000:8000 \
+            -e BRANCHVERSE_SESSION_SECRET=ci-only-secret-replaced-in-production \
+            branchverse:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8000/health; then break; fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "::error::container never became healthy"
+              docker logs branchverse
+              exit 1
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          # The static mount must survive: the built shell is served at /.
+          curl -fsS http://127.0.0.1:8000/ | grep -q 'id="app"' \
+            || { echo "::error::frontend shell was not served at /"; docker logs branchverse; exit 1; }

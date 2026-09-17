@@ -11,7 +11,9 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-Open `http://127.0.0.1:8000/docs` for Swagger UI.
+Open `http://127.0.0.1:8000/docs` for Swagger UI. Documentation routes are controlled by
+`BRANCHVERSE_DOCS_ENABLED`; when it is `0`, `/docs`, `/redoc` and `/openapi.json` do not
+exist. Startup is refused if documentation is enabled while `BRANCHVERSE_COOKIE_SECURE=1`.
 
 The database defaults to `server/data/branchverse.db`; the two demo stories are seeded when the database is empty.
 
@@ -31,6 +33,13 @@ Environment variables:
 - `BRANCHVERSE_SEED_DEMO=0` to disable seed data
 - `BRANCHVERSE_SESSION_SECRET` for hashing session tokens; changing it invalidates existing sessions
 - `BRANCHVERSE_COOKIE_SECURE=1` for HTTPS deployments (`0` for local HTTP)
+- `BRANCHVERSE_DOCS_ENABLED=0` to remove `/docs`, `/redoc` and `/openapi.json`; required whenever `BRANCHVERSE_COOKIE_SECURE=1`
+- `BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS` / `BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS` for the auth throttle (`0` attempts disables it)
+- `BRANCHVERSE_TRUST_PROXY=1` to key the throttle on the right-most `X-Forwarded-For` entry; only behind exactly one trusted proxy
+
+Startup is refused on an unsafe combination rather than warned about: HTTPS with the
+placeholder secret, HTTPS with documentation enabled, a wildcard CORS origin, or an
+unusable throttle budget. See [security hardening notes](../docs/security-hardening.md).
 
 The backend reads process environment variables. From the repository root, for example:
 
@@ -45,7 +54,7 @@ On macOS/Linux use `export BRANCHVERSE_SESSION_SECRET='...'` and `export BRANCHV
 
 ## Access and publication
 
-- Auth: `POST /api/v1/auth/register`, `/login`, `/logout`; `GET /api/v1/auth/me`.
+- Auth: `POST /api/v1/auth/register`, `/login`, `/logout`; `GET /api/v1/auth/me`. Register and login are throttled per client address and answer `429` with `Retry-After` once the budget is spent — including on success, and before any password hashing. Logout, `me` and every story/node/event route are never throttled.
 - Story creation requires login; the owner comes from the session. Only that owner may create official nodes.
 - Catalog lists public stories only. Unlisted stories allow direct links; private stories require their owner. Node reads, lineage, likes and events share the same access policy. Personal nodes and their hidden ancestry cannot leak through public descendants.
 - `POST /api/v1/stories/{id}/nodes` accepts an optional `Idempotency-Key` (1–128 characters). Same account/key/content returns the original node; changed content returns 409. Publication and the server-generated publication event commit together.

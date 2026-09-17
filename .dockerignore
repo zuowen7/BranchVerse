@@ -1,0 +1,12 @@
+.git
+.github
+.workbuddy
+node_modules
+dist
+server/data
+server/.venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.sqlite3
+.env

@@ -39,7 +39,10 @@ The repository includes:
 - shared community preview at `/?mode=community`;
 - shared reader navigation, route choices and composer controls;
 - versioned, backed-up data migrations and retry-safe publication;
-- GitHub Actions for frontend tests, production build and API tests.
+- per-client throttling on registration and login, with `Retry-After`;
+- Swagger, ReDoc and OpenAPI exposure under explicit configuration;
+- single-image deployment: Dockerfile, compose + Caddy, and a CI image smoke test;
+- GitHub Actions for frontend tests, production build, API tests and the container.
 
 ## Run the original local-first product
 
@@ -71,11 +74,15 @@ Then open:
 http://localhost:5173/?mode=community
 ```
 
-Swagger UI is available at `http://127.0.0.1:8000/docs`.
+Swagger UI is available at `http://127.0.0.1:8000/docs` for local work. Set
+`BRANCHVERSE_DOCS_ENABLED=0` to remove `/docs`, `/redoc` and `/openapi.json`; that is
+mandatory once `BRANCHVERSE_COOKIE_SECURE=1`, and startup is refused if both are set.
 
 The backend database defaults to `server/data/branchverse.db`. Two demo story worlds are seeded automatically on an empty database.
 
 Readers may browse public stories without an account; publishing, creating a story and liking require login. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the service, and set `BRANCHVERSE_COOKIE_SECURE=1` when serving over HTTPS. Sessions last 30 days.
+
+Registration and login are throttled per client address — 10 attempts per 60 seconds by default — and answer `429` with a `Retry-After` header once the budget is spent. Tune or disable with `BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS` and `BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS`; behind a reverse proxy set `BRANCHVERSE_TRUST_PROXY=1` so the throttle keys on the real client rather than on the proxy. See [security hardening notes](docs/security-hardening.md).
 
 The frontend defaults to same-origin `/api/v1`. Vite proxies `/api` and `/health` to `http://127.0.0.1:8000`, so a page opened at `localhost:5173` keeps its session cookie on `localhost`. Remove an old absolute `VITE_BRANCHVERSE_API_URL` override to use this default. For deployment, serve the frontend and reverse-proxy those two paths under the same HTTPS domain. Explicit API URL and CORS configuration remain supported; browsers may restrict cookies across different sites.
 
@@ -137,6 +144,8 @@ docs/
   platform-v0.3.md
   backend-v0.4.md
   architecture-v0.6.md
+  deployment.md
+  security-hardening.md
 ```
 
 ## Verify
