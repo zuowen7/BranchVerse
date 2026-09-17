@@ -72,6 +72,39 @@ managed platform later costs nothing but a volume copy.
 CI builds the image and smoke-tests it on every push (`.github/workflows/build.yml`), so a
 Dockerfile that stopped building fails in CI rather than during your first deploy.
 
+## Building the image behind a restricted network
+
+Two failure modes show up on networks where Docker Hub is blocked or DNS-polluted. Both are
+local machine settings — the repository needs no changes for either.
+
+- **Base image metadata cannot be resolved.** Those failures surface as `auth.docker.io`
+  timeouts, `Bad Gateway` responses, or connections to an unrelated IP. Add registry mirrors
+  to Docker Desktop's `daemon.json` (`~/.docker/daemon.json` on Windows):
+
+  ```json
+  {
+    "registry-mirrors": [
+      "https://docker.m.daocloud.io",
+      "https://docker.1ms.run",
+      "https://hub.rat.dev"
+    ]
+  }
+  ```
+
+  Restart Docker Desktop, then confirm the mirrors appear under `Registry Mirrors` in
+  `docker info`. Do **not** rewrite the `FROM` lines to mirror URLs as a workaround: CI runs
+  on an unrestricted runner and would inherit it, and the pinned base images would drift.
+
+- **`docker-credential-desktop not found in %PATH%`.** Docker Desktop's credential helper is
+  on the GUI process's `PATH`, which a `docker build` started from a terminal does not always
+  inherit. Removing the `"credsStore"` key from `~/.docker/config.json` makes Docker use
+  file-based credentials instead, which is sufficient for anonymous pulls of public images.
+  Restore the key if you later push to a private registry.
+
+A passing `docker pull` is not evidence the build will work: pulls and build-time metadata
+resolution do not go through the same process. Verify with an actual
+`docker build -t branchverse:local .` after changing either setting.
+
 ## Environment variables
 
 | Variable | Default | Notes |
