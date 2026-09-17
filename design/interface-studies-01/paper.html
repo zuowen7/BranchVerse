@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f5f2e9">
+  <title>BranchVerse · 纸页叙事</title>
+  <link rel="stylesheet" href="./common.css">
+  <link rel="stylesheet" href="./paper.css">
+  <script defer src="./prototype.js"></script>
+</head>
+<body data-variant="paper">
+  <header class="paper-header">
+    <button class="paper-brand" data-go="home" aria-label="BranchVerse 首页">
+      <svg viewBox="0 0 32 32" width="30" height="30" fill="none" aria-hidden="true"><path d="M8 26V6m0 12 16-9M8 18l16 8" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="6" r="3" fill="currentColor"/><circle cx="24" cy="9" r="3" fill="currentColor"/><circle cx="24" cy="26" r="3" fill="currentColor"/></svg>
+      <span>BranchVerse<small>每一个选择，都是新的故事。</small></span>
+    </button>
+    <nav class="paper-navigation" aria-label="主导航">
+      <button class="nav-current" data-go="home">故事书房</button>
+      <button data-toast="书架为设计示意，你读过的故事将收藏在这里。">我的书架</button>
+      <button class="nav-write" data-toast="开始阅读，在喜欢的节点选择「从这里改写」即可创作新路线。">写一个后来 <span aria-hidden="true">↗</span></button>
+    </nav>
+  </header>
+
+  <main>
+    <section data-screen="home" class="paper-home">
+      <div class="edition-line"><span>故事书房 / 本期选读</span><span>第一期 <i></i> 关于告别与重逢</span></div>
+      <div class="cover-layout">
+        <div class="cover-copy">
+          <p class="chapter-kicker"><span class="small-red-square"></span> 一座城市，三分钟，一封信。</p>
+          <h1>最后一班<br>列车<span class="title-period">。</span></h1>
+          <p class="cover-subtitle">同一个雨夜，不同的后来</p>
+          <p class="cover-description">她要走了。你手里还有一封没寄出的信。<br>在末班车到站前，把故事交给你的选择。</p>
+          <div class="story-meta"><span>都市 · 情感 · 多结局</span><span>约 10 分钟 <small>（示意）</small></span></div>
+          <button class="button-ink cover-start" data-go="reader"><span>翻开故事</span><span aria-hidden="true">↗</span></button>
+          <div class="reading-note"><span class="note-line"></span> 不必选对，只需选择你相信的。</div>
+        </div>
+        <div class="cover-art">
+          <div class="art-corner">雨夜 · 23:57</div>
+          <svg class="station-illustration" viewBox="0 0 660 630" role="img" aria-labelledby="station-art-title">
+            <title id="station-art-title">雨夜站台上，撑伞的人等待最后一班列车</title>
+            <defs>
+              <pattern id="paper-rain" width="39" height="49" patternUnits="userSpaceOnUse"><path d="M28 3l-7 18" stroke="#c9cabf" stroke-width="1" opacity=".6"/></pattern>
+              <clipPath id="arch-cut"><path d="M107 509V236a207 207 0 0 1 414 0v273Z"/></clipPath>
+            </defs>
+            <path d="M60 548V237C60 104 169 0 302 0s242 104 242 237v311Z" fill="#e4dfd0"/>
+            <path d="M107 509V236a207 207 0 0 1 414 0v273Z" fill="#283c3d"/>
+            <g clip-path="url(#arch-cut)">
+              <path d="M104 306 520 222v281H104Z" fill="#34494a"/>
+              <path d="m112 330 415-80" stroke="#77857e" stroke-width="1"/>
+              <path d="M76 349 554 260v149L76 487Z" fill="#c5cabc"/>
+              <path d="m79 376 472-87v25L79 401Z" fill="#e9e3cb"/>
+              <path d="m174 361 57-11v52l-57 11zm99-19 57-11v52l-57 11zm99-19 57-11v52l-57 11zm98-19 57-11v52l-57 11z" fill="#607270"/>
+              <path d="m86 436 467-88v13L86 449Z" fill="#a34e3f"/>
+              <path d="M103 449 521 371v157H103Z" fill="#223536"/>
+              <path d="m114 519 425-80M100 541l439-80" stroke="#78867d" stroke-width="3"/>
+              <path d="m427 0-50 522m-73-537L253 521m-68-545-52 564" stroke="#bac7b7" stroke-width="1" opacity=".16"/>
+              <rect x="90" y="0" width="460" height="540" fill="url(#paper-rain)"/>
+              <circle cx="445" cy="139" r="34" fill="#e3b88c"/>
+              <path d="M445 116v25l13 8" stroke="#283c3d" stroke-width="2" fill="none"/>
+              <circle cx="445" cy="139" r="28" stroke="#283c3d" stroke-width="1" fill="none"/>
+            </g>
+            <path d="M-45 548 556 432l169 183H-45Z" fill="#d1cebe"/>
+            <path d="m-10 564 574-113 19 20L8 586Z" fill="#b18a4d"/>
+            <path d="M-16 602 625 480m-438 147 335-184m-87 184 133-177" stroke="#aaa996" stroke-width="1"/>
+            <path d="m217 541 99-16 108 49-136 9Z" fill="#a8aa99" opacity=".65"/>
+            <path d="m299 409-5 114-13 34 20 1 20-34 12-116" fill="#263b3c"/>
+            <path d="m330 412 9 112 20 20 15-8-15-27-1-105" fill="#263b3c"/>
+            <path d="m309 342-29 111 86-8-21-105Z" fill="#ac4d3b"/>
+            <path d="m311 346 12 35 21-40" fill="#d07e60"/>
+            <path d="m309 350-15 41-24 9" stroke="#ac4d3b" stroke-width="15" fill="none"/>
+            <path d="m344 350 9 36-34 13" stroke="#ac4d3b" stroke-width="14" fill="none"/>
+            <path d="m326 403-10-4" stroke="#d6af86" stroke-width="8"/>
+            <path d="m272 401-7-50" stroke="#d6af86" stroke-width="7"/>
+            <path d="M317 320v26l16 12 8-15-3-24Z" fill="#d6af86"/>
+            <ellipse cx="328" cy="311" rx="18" ry="24" fill="#263b3c"/>
+            <path d="M317 303c-17 16-9 48 4 50l2-45" fill="#263b3c"/>
+            <path d="M270 274v111" stroke="#253637" stroke-width="3"/>
+            <path d="M181 293a94 72 0 0 1 184-1c-23-6-33-4-48 5-24-10-42-10-55 1-17-12-36-13-51-3-11-7-20-7-30-2Z" fill="#ddc797"/>
+            <path d="M274 224c-23 13-51 37-63 71m63-71c12 12 31 39 43 73m-43-73-12 74" fill="none" stroke="#b79f75" stroke-width="1.5"/>
+            <path d="m274 221 2-9" stroke="#263b3c" stroke-width="3"/>
+            <path d="M83 153v378m-8-378h16m-16 16h16" stroke="#737c6c" stroke-width="3"/>
+            <rect x="61" y="123" width="46" height="38" rx="2" fill="#ab4d3b"/>
+            <path d="M72 140h23m-8-7 8 7-8 7" stroke="#ece3cc" fill="none" stroke-width="2"/>
+            <path d="M590 103v229" stroke="#a34e3f" stroke-width="1"/>
+          </svg>
+          <p class="art-margin-text">有些告别<br>只差一句挽留</p>
+          <div class="art-caption"><span>THE LAST TRAIN</span><span>一个尚未写完的夜晚</span></div>
+        </div>
+      </div>
+      <div class="home-bottom">
+        <div class="editor-note"><span class="red-stamp">编者说</span><p>故事没有唯一的答案。<br><strong>你走过的路，就是你的版本。</strong></p></div>
+        <button class="text-link" data-go="reader">从第一章开始 <span aria-hidden="true">→</span></button>
+      </div>
+      <footer class="paper-footer"><span>交互样稿 · 内容与数据仅供设计比较</span><span>纸页叙事 / 方案 A</span></footer>
+    </section>
+
+    <section data-screen="reader" class="paper-reader" hidden>
+      <div class="reader-topline"><button class="back-link" data-go="home">← 返回书房</button><span>最后一班列车</span><button class="reader-tool" data-action="font" aria-label="调整阅读字号">字 <span aria-hidden="true">↕</span></button></div>
+      <div class="reader-layout">
+        <div class="reader-margin"><span class="chapter-number">01</span><span class="vertical-label">最后一班列车 · 正在阅读</span><span class="margin-line"></span></div>
+        <article class="reading-page">
+          <div class="reading-heading"><p class="chapter-kicker">第一章 <span class="kicker-line"></span> 故事的起点</p><h1>雨夜站台</h1><p class="chapter-time">23:57 <span>距发车还有三分钟</span></p></div>
+          <div class="story-text">
+            <p>广播第三次提醒末班车即将发车。她站在黄色安全线外，雨水顺着伞骨滴落。</p>
+            <p>你跑到站台时，她只是看了你一眼。<br><span class="spoken-line">“你还是来了。”</span></p>
+            <p>你握着那封没有寄出的信。距离发车还有三分钟，这一次，你想怎样回答？</p>
+          </div>
+          <div class="choice-heading"><span>这一刻，你决定</span><span class="choice-dot"></span><span>让故事往前走</span></div>
+          <div class="story-choices" aria-label="选择下一步">
+            <button data-choice="depart"><span class="choice-letter">一</span><span class="choice-copy">让她走<small>有些话，或许可以留在这个夜晚。</small></span><span class="choice-arrow" aria-hidden="true">↗</span></button>
+            <button data-choice="stay"><span class="choice-letter">二</span><span class="choice-copy">叫住她<small>至少，把没说完的话说完。</small></span><span class="choice-arrow" aria-hidden="true">↗</span></button>
+            <button data-choice="together"><span class="choice-letter">三</span><span class="choice-copy">问她愿不愿意一起离开<small>如果明天，可以从同一站开始。</small></span><span class="choice-arrow" aria-hidden="true">↗</span></button>
+          </div>
+          <div class="reader-afterword"><span>还有另一种可能？</span><button data-action="rewrite">从这里改写 <span aria-hidden="true">↗</span></button></div>
+        </article>
+        <aside class="reader-aside"><div class="route-index"><span class="index-caption">这一页的路标</span><div class="route-current"><i></i><span>雨夜站台<small>你在这里</small></span></div><div class="route-unknown"><i></i><span>未写下的后来</span></div><button class="text-link" data-action="map">展开路线 <span aria-hidden="true">＋</span></button></div><p class="aside-note">不必急着抵达结局。<br>有时，停留也是选择。</p></aside>
+      </div>
+      <aside class="paper-route-map" data-route-map hidden aria-label="故事路线"><span class="chapter-kicker">你走过的故事</span><div class="map-stops"><span class="map-read">雨夜站台<small>已读 · 当前节点</small></span><i></i><span>尚未探索<small>下一段故事，等待你的选择</small></span></div><p>路线只显示你的阅读足迹，不提前透露结局。</p></aside>
+      <footer class="paper-footer"><span>交互样稿 · 内容与数据仅供设计比较</span><span>每一个选择，都值得被读完。</span></footer>
+    </section>
+
+    <section data-screen="ending" class="paper-ending" hidden>
+      <div class="edition-line"><button class="back-link" data-go="home">← 返回书房</button><span>最后一班列车 / 尾声</span></div>
+      <div class="ending-layout">
+        <div class="ending-art" aria-hidden="true"><div class="ending-ring ring-one"></div><div class="ending-ring ring-two"></div><div class="ending-stem"></div><span class="ending-flower flower-one"></span><span class="ending-flower flower-two"></span><div class="letter-sheet"><span class="letter-heading">致，那一夜的我们</span><i></i><i></i><i></i><i></i><span class="letter-last">后来，还很长。</span><span class="letter-signature">23:57</span></div><div class="letter-envelope"><span></span></div><div class="ending-seal">终</div><p class="ending-art-caption">一封终于寄出的信</p></div>
+        <div class="ending-copy"><p class="chapter-kicker"><span class="small-red-square"></span> 你读到了一个结局</p><h1 data-ending-title>把话说完</h1><div class="ending-red-line"></div><p class="ending-description" data-ending-copy>列车驶离站台，有些话终于不必再等。这个雨夜，因为你的选择，有了另一种后来。</p><p class="ending-draft-note">结局文字为概念示意</p><div class="chosen-route"><span>你在雨夜站台选择了</span><strong data-chosen-label>叫住她</strong></div><div class="ending-actions"><button class="button-ink" data-go="reader">重回那个雨夜 <span aria-hidden="true">↶</span></button><button class="button-outline" data-action="share">留住这一页 <span aria-hidden="true">↗</span></button></div><p class="ending-footnote">一个结局，也是另一段故事的开头。</p></div>
+      </div>
+      <div class="rewrite-invitation"><span class="invitation-number">未完<br>待续</span><div><h2>如果是你，会怎样写后来？</h2><p>从雨夜站台出发，为这个故事写下你的路线。</p></div><button class="text-link" data-action="rewrite">从这里改写 <span aria-hidden="true">→</span></button></div>
+      <footer class="paper-footer"><span>交互样稿 · 内容与数据仅供设计比较</span><span>纸页叙事 / 方案 A</span></footer>
+    </section>
+  </main>
+</body>
+</html>

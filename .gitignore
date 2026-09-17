@@ -12,3 +12,4 @@ server/data/*.db-*
 server/data/*.backup-*.sqlite3
 **/__pycache__/
 .pytest_cache/
+.workbuddy/

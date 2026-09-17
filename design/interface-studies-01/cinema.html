@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101a22">
+  <title>BranchVerse · 最后一班列车</title>
+  <link rel="stylesheet" href="common.css">
+  <link rel="stylesheet" href="cinema.css">
+  <script defer src="prototype.js"></script>
+</head>
+<body data-variant="cinema">
+  <svg class="cin-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="cin-sky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#111d29"/><stop offset=".7" stop-color="#284550"/><stop offset="1" stop-color="#486265"/></linearGradient>
+      <linearGradient id="cin-ground" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#374c4c"/><stop offset="1" stop-color="#0c1820"/></linearGradient>
+      <linearGradient id="cin-train" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#526c71"/><stop offset=".4" stop-color="#253e47"/><stop offset=".43" stop-color="#738782"/><stop offset=".5" stop-color="#273c40"/><stop offset="1" stop-color="#131e26"/></linearGradient>
+      <linearGradient id="cin-lamp" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f7d59b" stop-opacity=".4"/><stop offset="1" stop-color="#e6b778" stop-opacity="0"/></linearGradient>
+      <linearGradient id="cin-reflection" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#e4bf86" stop-opacity=".38"/><stop offset="1" stop-color="#daba83" stop-opacity="0"/></linearGradient>
+      <radialGradient id="cin-haze"><stop stop-color="#c6ccba" stop-opacity=".29"/><stop offset="1" stop-color="#859a97" stop-opacity="0"/></radialGradient>
+      <radialGradient id="cin-glow"><stop stop-color="#efc882" stop-opacity=".45"/><stop offset="1" stop-color="#e2b46b" stop-opacity="0"/></radialGradient>
+      <pattern id="cin-rain" width="82" height="114" patternUnits="userSpaceOnUse"><path d="M12 0 3 36M46 44 37 80M79 75 70 111" fill="none" stroke="#aec6c6" stroke-width=".8" opacity=".22"/></pattern>
+      <pattern id="cin-water" width="105" height="39" patternUnits="userSpaceOnUse"><path d="M3 15h29m33 14h33M44 2h14" stroke="#91a9a6" stroke-width=".8" opacity=".16"/></pattern>
+      <filter id="cin-soft"><feGaussianBlur stdDeviation="12"/></filter>
+      <symbol id="cin-station" viewBox="0 0 1500 900">
+        <rect width="1500" height="900" fill="url(#cin-sky)"/>
+        <ellipse cx="875" cy="455" rx="495" ry="300" fill="url(#cin-haze)"/>
+        <path d="M0 420h130v-30h35v30h130v-63h78v48h90v-36h55v47h82v-29h51v44h850v215H0Z" fill="#122932" opacity=".75"/>
+        <path d="M0 472 1000 450 1500 547V900H0Z" fill="url(#cin-ground)"/>
+        <path d="M0 895 885 484l615 214v202Z" fill="#18272e"/>
+        <path d="m29 900 857-410 614 244M143 900 887 495l613 285" fill="none" stroke="#70817c" stroke-width="3" opacity=".65"/>
+        <path d="m170 900 720-390 610 305" fill="none" stroke="#bca574" stroke-width="9" opacity=".65"/>
+        <path d="m190 900 702-377 608 310" fill="none" stroke="#c0aa7e" stroke-width="2" opacity=".4"/>
+        <path d="M0 876 850 482M0 751l841-272M0 651l833-172" fill="none" stroke="#08131c" stroke-width="9"/>
+        <path d="M0 874 852 480M0 748l841-272M0 647l833-172" fill="none" stroke="#5d7376" stroke-width="2" opacity=".8"/>
+        <path d="m82 757 86 57m37-105 71 47m33-87 54 37m35-70 40 27m34-56 31 21m36-44 23 16m31-36 19 13m30-30 15 10" stroke="#16232a" stroke-width="11"/>
+        <g opacity=".82"><path d="m872 399 628-183v467L870 475Z" fill="url(#cin-train)"/><path d="m875 400 625-184v37L876 411Z" fill="#78908c" opacity=".55"/><path d="m877 424 623-143v171L877 454Z" fill="#121f28"/><path d="m882 432 34-7v28l-34-1Zm48-10 40-9v41h-40Zm60-13 50-11v58l-50-1Zm72-16 58-13v78l-58-1Zm83-19 75-16v104l-75-2Zm107-24 95-21v139l-95-4Zm131-29 117-26v184l-117-8Z" fill="#b2a57e" opacity=".62"/><path d="m892 432 21-4v18h-21Zm49-10 27-6v30h-27Zm63-12 31-7v44h-31Zm71-16 39-9v63h-39Zm86-19 51-11v86l-51-1Zm110-23 68-16v116l-68-1Zm129-29 85-19v155l-85-5Z" fill="#e9cb91" opacity=".56"/><path d="m878 470 622 108v20L878 474Z" fill="#0d1d25"/><path d="m878 480 622 170v33L878 486Z" fill="#0c1821"/><path d="m1180 362 0 180m173-219v268m-328-199v100" stroke="#182d36" stroke-width="8"/></g>
+        <path d="M465 0h1035v175L880 372 410 140Z" fill="#0b1720"/>
+        <path d="m409 140 476 252 615-204v-27L882 361 436 112Z" fill="#263a42"/>
+        <path d="m480 0 405 352M718 0l185 349M1120 0 913 345M1500 15 924 344" stroke="#30434a" stroke-width="7" opacity=".7"/>
+        <path d="m596 69 186 146M960 215l304-124M960 282l170-62M888 330l51-18" stroke="#bfb394" stroke-width="5" opacity=".75"/>
+        <path d="m596 69 186 146M960 215l304-124M960 282l170-62" stroke="#f8d8a5" stroke-width="2"/>
+        <path d="M1114 271 987 609l377 142L1197 244Z" fill="url(#cin-lamp)" opacity=".22"/>
+        <path d="M776 221 690 524l237-20-33-218Z" fill="url(#cin-lamp)" opacity=".14"/>
+        <path d="M1237 276v366h22V268Z" fill="#0b1a23"/><path d="M1238 276v365" stroke="#738078" stroke-width="3" opacity=".4"/>
+        <path d="M1039 341v205h12V337Z" fill="#0b1a23"/><path d="M1041 341v203" stroke="#728079" stroke-width="2" opacity=".5"/>
+        <path d="M937 376v117h8V372Z" fill="#11212a"/>
+        <path d="M729 125v61m149 31v49" stroke="#101d25" stroke-width="3"/>
+        <path d="m705 169 202 89v71l-202-76Z" fill="#122730" stroke="#4c6265" stroke-width="1"/>
+        <text x="726" y="203" fill="#dfc592" font-family="serif" font-size="21" transform="rotate(23 726 203)">末班列车</text>
+        <text x="742" y="228" fill="#809799" font-family="sans-serif" font-size="10" letter-spacing="3" transform="rotate(23 742 228)">23:57 · PLATFORM 02</text>
+        <ellipse cx="1056" cy="553" rx="138" ry="95" fill="url(#cin-glow)"/>
+        <path d="m998 541-71 292h240l-105-292Z" fill="url(#cin-reflection)" opacity=".45"/>
+        <path d="m1244 643-28 235h119l-74-235Z" fill="url(#cin-reflection)" opacity=".3"/>
+        <path d="M991 548q-11 17-9 41l-7 56h32l-2-43 8 44h16l-13-80-6-20Z" fill="#101c24"/>
+        <ellipse cx="1005" cy="535" rx="11" ry="14" fill="#13232a"/>
+        <path d="m981 588-6 60h10l13-59m11 6 11 54h11l-8-57" fill="#0b1821"/>
+        <path d="M938 538q64-81 126-4l-39-5-21 5-27-2Z" fill="#132934" stroke="#5a7275" stroke-width="1.5"/>
+        <path d="M1003 506v72q0 12 8 9" fill="none" stroke="#769093" stroke-width="1.5"/>
+        <path d="M889 518q-8-5-15 0l-6 39 7 2-2 25h7l5-23 5 23h7l-4-31Z" fill="#10212a"/><ellipse cx="882" cy="508" rx="7" ry="9" fill="#152a33"/>
+        <ellipse cx="1001" cy="659" rx="45" ry="9" fill="#091722" opacity=".5"/>
+        <path d="M0 541h1500v359H0Z" fill="url(#cin-water)"/>
+        <rect width="1500" height="900" fill="url(#cin-rain)"/>
+        <path d="m1058 365-54 184m-612 16-73 246M1379 399l-57 197M1162 11l-46 159M696 446l-45 153m773-100-53 179M493 7l-42 145" stroke="#b6cfce" stroke-width="1" opacity=".18"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <section data-screen="home" class="cin-home">
+    <svg class="cin-home-scene" viewBox="0 0 1500 900" preserveAspectRatio="xMidYMid slice" role="img" aria-label="雨夜的站台，暖灯下停着最后一班列车，一个人撑伞等待"><use href="#cin-station"/></svg>
+    <div class="cin-home-shade" aria-hidden="true"></div>
+    <header class="cin-header">
+      <button class="cin-brand" data-go="home" aria-label="BranchVerse 首页"><svg viewBox="0 0 28 31" aria-hidden="true"><path d="M7 28V5m0 15L22 5M7 13l8-8"/><circle cx="7" cy="4" r="2"/><circle cx="22" cy="4" r="2"/><circle cx="15" cy="4" r="2"/></svg><span>BranchVerse<span class="cin-brand-small">故事，未必只有一种后来。</span></span></button>
+      <nav class="cin-nav" aria-label="主导航"><button class="cin-nav-active" data-go="home">发现故事</button><button data-toast="这是设计样稿。正式版将在这里收录你保存的故事。">我的书架</button></nav>
+      <button class="cin-profile" data-toast="这是无需登录的交互样稿，可直接阅读和体验改写。"><span aria-hidden="true">◎</span> 访客</button>
+    </header>
+    <main class="cin-home-main">
+      <div class="cin-film-label"><span></span> 本期故事 <i>01 / 03</i></div>
+      <div class="cin-home-title"><p>有些告别，只差一个选择。</p><h1>最后一班<br><span>列车</span><em>THE LAST TRAIN</em></h1></div>
+      <p class="cin-tagline">同一个雨夜，不同的后来。</p>
+      <p class="cin-home-description">那封没有寄出的信，还在你的口袋里。<br>距离发车还有三分钟。<br>这一次，故事由你继续。</p>
+      <div class="cin-tags"><span>都市</span><span>情感</span><span>多结局</span><span class="cin-duration">约 10 分钟 · 示意</span></div>
+      <div class="cin-home-actions"><button class="cin-primary" data-go="reader">走进这个雨夜 <span aria-hidden="true">↗</span></button><button class="cin-save" data-toast="收藏交互示意：正式版会将这部故事加入你的书架。"><span aria-hidden="true">＋</span> 加入书架</button></div>
+      <p class="cin-choice-note"><span aria-hidden="true">⑂</span> 每个选择，都通往另一种可能。</p>
+    </main>
+    <div class="cin-scene-caption"><span class="cin-scene-coordinate">23° 57′</span><span>雨夜 · 二号站台</span><span class="cin-live-dot">末班车即将发车</span></div>
+    <footer class="cin-home-footer"><div><span class="cin-footer-number">01</span><span>一个故事，无数种后来</span></div><button data-action="map">看一眼故事地图 <span aria-hidden="true">↗</span></button><p>交互样稿 · 内容与数据仅供设计比较</p></footer>
+  </section>
+
+  <section data-screen="reader" class="cin-reader" hidden>
+    <header class="cin-reader-header"><button class="cin-back" data-go="home"><span aria-hidden="true">←</span> 返回故事</button><div class="cin-reader-heading">最后一班列车<span>官方路线 · 雨夜站台</span></div><div class="cin-reader-tools"><button data-action="font" aria-label="调整正文字号">字</button><button data-action="map"><span class="cin-map-icon" aria-hidden="true">⑂</span> <span class="cin-tool-label">故事地图</span></button></div></header>
+    <main class="cin-reader-main">
+      <div class="cin-reader-frame"><svg viewBox="0 0 1500 900" preserveAspectRatio="xMidYMid slice" role="img" aria-label="暖灯映在雨夜站台上，列车等待出发"><use href="#cin-station"/></svg><div class="cin-reader-frame-shade"></div><div class="cin-chapter-kicker">CHAPTER 01 <span>23:57</span></div><div class="cin-chapter-title"><p>初章</p><h1>雨夜站台</h1></div><span class="cin-frame-corner" aria-hidden="true"></span></div>
+      <article class="cin-reading-paper">
+        <div class="cin-reading-meta"><span><i></i> 官方路线</span><span>在这个瞬间，停留一会儿</span></div>
+        <div class="story-text"><p>广播第三次提醒末班车即将发车。她站在黄色安全线外，雨水顺着伞骨滴落。</p><p>你跑到站台时，她只是看了你一眼。<br><span class="cin-dialogue">“你还是来了。”</span></p><p>你握着那封没有寄出的信。距离发车还有三分钟，这一次，你想怎样回答？</p></div>
+        <div class="cin-choice-block"><div class="cin-choice-heading"><span class="cin-branch-mark" aria-hidden="true">⑂</span><h2>接下来，由你选择。</h2><span>故事分歧</span></div><div class="cin-choices"><button data-choice="depart"><span class="cin-choice-number">01</span><span>让她走<small>有些答案，留给时间。</small></span><b aria-hidden="true">↗</b></button><button data-choice="stay"><span class="cin-choice-number">02</span><span>叫住她<small>把没说出口的话说完。</small></span><b aria-hidden="true">↗</b></button><button data-choice="together"><span class="cin-choice-number">03</span><span>问她愿不愿意一起离开<small>这一次，走向同一个方向。</small></span><b aria-hidden="true">↗</b></button></div></div>
+        <div class="cin-create-line"><div><span>如果，你有另一个答案。</span><p>从这一刻开始，写一条属于你的路线。</p></div><button data-action="rewrite">从这里创作 <span aria-hidden="true">＋</span></button></div>
+      </article>
+    </main>
+    <footer class="cin-small-footer"><span>BRANCHVERSE / 每一种选择，都值得被讲述。</span><span>交互样稿 · 内容与数据仅供设计比较</span></footer>
+  </section>
+
+  <section data-screen="ending" class="cin-ending" hidden>
+    <svg class="cin-ending-scene" viewBox="0 0 1500 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#cin-station"/></svg>
+    <div class="cin-ending-shade" aria-hidden="true"></div>
+    <header class="cin-ending-header"><button class="cin-back" data-go="home"><span aria-hidden="true">←</span> 返回故事</button><span>BRANCHVERSE <i>ORIGINAL STORY</i></span><button data-action="share">分享这一程 <span aria-hidden="true">↗</span></button></header>
+    <main class="cin-ending-main"><div class="cin-end-rule" aria-hidden="true"></div><p class="cin-end-kicker">最后一班列车 <span>·</span> 路线终章</p><p class="cin-end-chosen">这一次，你选择了 <span data-chosen-label>叫住她</span></p><h1 data-ending-title>把话说完</h1><p class="cin-end-copy" data-ending-copy>你叫住了她。列车驶离站台，而那封没有寄出的信，终于有了收信人。未来还没有答案，但此刻，你把想说的话说完了。</p><div class="cin-end-caption"><span></span><p>故事在这里停笔。<br>你的选择，仍有回声。</p><span></span></div><div class="cin-end-actions"><button class="cin-primary" data-go="reader">回到那个选择 <span aria-hidden="true">↶</span></button><button class="cin-secondary" data-action="rewrite">写下另一种后来 <span aria-hidden="true">＋</span></button></div><button class="cin-end-map" data-action="map">看看故事的其他可能 <span aria-hidden="true">⑂</span></button><p class="cin-end-note">每一种结局，都是你亲自走过的路。</p><p class="cin-fin">FIN.</p></main>
+    <footer class="cin-small-footer cin-ending-footer"><span>A STORY THAT CONTINUES WITH YOU</span><span>交互样稿 · 内容与数据仅供设计比较</span></footer>
+  </section>
+
+  <aside class="cin-map-panel" data-route-map hidden aria-label="故事地图"><div class="cin-map-panel-heading"><div><p>最后一班列车</p><h2>故事地图</h2></div><button data-action="map" aria-label="关闭故事地图">×</button></div><p class="cin-map-intro">从同一个雨夜，走向不同的后来。</p><div class="cin-map-root"><span>初章 · 官方路线</span><strong>雨夜站台</strong><button data-go="reader">回到这个选择 →</button></div><div class="cin-map-stem" aria-hidden="true"></div><div class="cin-map-branches"><div><span>选择一</span><strong>让她走</strong><small>结局待探索</small></div><div><span>选择二</span><strong>叫住她</strong><small>结局待探索</small></div><div><span>选择三</span><strong>一起离开</strong><small>结局待探索</small></div></div><button class="cin-map-create" data-action="rewrite">＋ 从雨夜站台创作新路线</button><p class="cin-map-footnote">路线关系示意 · 不记录阅读进度</p></aside>
+</body>
+</html>

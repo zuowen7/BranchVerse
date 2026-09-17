@@ -1,0 +1,25 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #ae6940; outline-offset: 4px; }
+body { --proto-bg: #fffdf8; --proto-ink: #262922; --proto-line: #dcdcd3; --proto-accent: #2d5647; }
+body[data-variant="cinema"] { color-scheme: dark; --proto-bg: #111e27; --proto-ink: #edf0ed; --proto-line: #41535a; --proto-accent: #e7bb79; }
+body[data-variant="paper"] { --proto-accent: #973f31; }
+.prototype-dialog { color: var(--proto-ink); background: var(--proto-bg); border: 1px solid var(--proto-line); border-radius: 20px; padding: 30px; width: min(570px, calc(100% - 28px)); max-height: 90dvh; overflow: auto; box-shadow: 0 30px 100px #0004; }
+.prototype-dialog::backdrop { background: #11192099; backdrop-filter: blur(5px); }
+.prototype-dialog header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.prototype-dialog h2 { margin: 10px 0; font-size: 26px; }
+.prototype-dialog p { font-size: 14px; line-height: 1.8; opacity: .8; }
+.prototype-dialog button { border: 1px solid var(--proto-line); border-radius: 8px; background: transparent; color: inherit; padding: 10px 14px; }
+.prototype-dialog label { display: block; margin: 18px 0; font-size: 13px; }
+.prototype-dialog input, .prototype-dialog textarea { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--proto-line); border-radius: 8px; background: transparent; color: inherit; padding: 12px; resize: vertical; line-height: 1.7; }
+.prototype-dialog button[type="submit"] { background: var(--proto-accent); color: var(--proto-bg); border-color: transparent; width: 100%; }
+.prototype-dialog small { font-size: 11px; letter-spacing: .1em; }
+.prototype-draft-preview { border-top: 1px solid var(--proto-line); margin-top: 22px; padding-top: 12px; }
+.prototype-draft-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prototype-toast { position: fixed; z-index: 999; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 13px 20px; border-radius: 12px; background: var(--proto-ink); color: var(--proto-bg); font: 13px/1.6 system-ui, sans-serif; max-width: min(580px, calc(100% - 32px)); width: max-content; box-shadow: 0 12px 40px #0003; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
