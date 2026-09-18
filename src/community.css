@@ -102,6 +102,24 @@
 .community-page .identity-panel button:hover  { color: var(--red); border-color: var(--red); }
 .community-page .identity-panel code  { font-size: 10px; letter-spacing: .4px; color: var(--muted); }
 
+/* ---------- email confirmation ---------- */
+
+/* The address state reads as a note on the account, not as an alarm: an unconfirmed account is
+   an ordinary state here, and reading is never blocked by it. */
+.community-page .verify-state  { font-size: 11px !important; color: var(--muted); }
+.community-page .verify-state.ok  { color: #6f7566; }
+
+.community-page .verify-panel  { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.community-page .verify-panel.ok  { border-bottom-color: #c9d3bc; }
+.community-page .verify-panel.error  { border-bottom-color: var(--red); }
+.community-page .verify-panel button  {
+  flex-shrink: 0; border-bottom: 1px solid var(--ink); padding: 8px 2px; font-size: 11px;
+}
+.community-page .verify-panel button:hover:not(:disabled)  { color: var(--red); border-color: var(--red); }
+.community-page .verify-panel button:disabled  { color: var(--muted); border-color: transparent; cursor: default; }
+
+.community-page .auth-form .field-note  { display: block; margin-top: 6px; font-size: 10px; letter-spacing: .3px; color: var(--muted); }
+
 /* ---------- outbox ---------- */
 
 .community-page .outbox-panel ul  { list-style: none; padding: 0; margin: 16px 0 0; }

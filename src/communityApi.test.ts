@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, communityApiBase, createRemoteBranch, getCommunityUser, listRemoteNodes, loginCommunityUser, recordRemoteEvent } from './communityApi'
+import {
+  ApiError, communityApiBase, createRemoteBranch, getCommunityUser, listRemoteNodes,
+  loginCommunityUser, recordRemoteEvent, registerCommunityUser, requestVerificationEmail, verifyCommunityEmail,
+} from './communityApi'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -10,6 +13,46 @@ describe('API boundary', () => {
     expect(communityApiBase).toBe('/api/v1')
     await expect(getCommunityUser()).rejects.toMatchObject({ status: 401, message: 'Expired' })
     expect(fetcher).toHaveBeenCalledWith('/api/v1/auth/me', expect.objectContaining({ credentials: 'include' }))
+  })
+
+  it('carries the server error code, because the form branches on it and not on prose', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ detail: 'handle already exists', code: 'REGISTER_HANDLE_TAKEN' }), { status: 409 },
+    )))
+    await expect(registerCommunityUser({ handle: 'writer', displayName: 'W', password: 'a-long-password' }))
+      .rejects.toMatchObject({ status: 409, code: 'REGISTER_HANDLE_TAKEN' })
+  })
+
+  it('omits the bot check entirely when there is nothing to send', async () => {
+    const fetcher = vi.fn(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+    await registerCommunityUser({ handle: 'writer', displayName: 'W', password: 'a-long-password' })
+    const plain = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
+    // An absent object is how a deployment with the gate off says "nothing was asked". Sending an
+    // empty one instead would claim a check happened and produced nothing.
+    expect(plain).not.toHaveProperty('bot_check')
+    expect(plain.email).toBeNull()
+
+    await registerCommunityUser({
+      handle: 'writer', displayName: 'W', password: 'a-long-password', email: 'w@example.com',
+      botCheck: { lot_number: 'lot', captcha_output: 'out', pass_token: 'pass', gen_time: '1' },
+    })
+    const checked = JSON.parse((fetcher.mock.calls[1] as unknown as [string, RequestInit])[1].body as string)
+    expect(checked.bot_check).toEqual({ lot_number: 'lot', captcha_output: 'out', pass_token: 'pass', gen_time: '1' })
+    expect(checked.email).toBe('w@example.com')
+  })
+
+  it('keeps the two verification calls on their own routes', async () => {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+    await requestVerificationEmail('reader@example.com')
+    await verifyCommunityEmail('a-token')
+
+    const body = (index: number) => JSON.parse(fetcher.mock.calls[index][1]?.body as string)
+    expect(fetcher.mock.calls[0][0]).toBe('/api/v1/auth/request-verify-token')
+    expect(body(0)).toEqual({ email: 'reader@example.com' })
+    expect(fetcher.mock.calls[1][0]).toBe('/api/v1/auth/verify')
+    expect(body(1)).toEqual({ token: 'a-token' })
   })
 
   it('reports validation text without echoing the invalid password input', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { useCommunity } from './useCommunity'
+import { ref } from 'vue'
+import { useCommunity, type Dependencies } from './useCommunity'
 import { ApiError } from '../communityApi'
 import { createQueuedPublication, type Outbox } from '../domain/outbox'
 import type { StoryDataSource } from '../domain/dataSource'
@@ -35,7 +36,9 @@ function setup(
   }
   const auth = {
     me: vi.fn(async () => { if (!loggedIn) throw new ApiError(401, 'Login required'); return account }),
-    login: vi.fn(async () => account), register: vi.fn(async () => account), logout: vi.fn(async () => undefined),
+    login: vi.fn(async () => account), register: vi.fn(async () => account),
+    requestVerification: vi.fn(async () => undefined), verify: vi.fn(async () => account),
+    logout: vi.fn(async () => undefined),
   }
   let key = 0
   let persisted: Outbox = options.queued ?? []
@@ -307,5 +310,161 @@ describe('publication outbox', () => {
     await app.publishBranch()
     expect(app.queued.value).toEqual([])
     expect(app.composerOpen.value).toBe(false)
+  })
+})
+
+describe('email confirmation', () => {
+  const unconfirmed: CreatorProfile = { ...account, email: 'reader@example.com', emailVerified: false }
+
+  function registered(profile: CreatorProfile = unconfirmed) {
+    const test = setup()
+    test.auth.register.mockResolvedValue(profile)
+    test.auth.verify.mockResolvedValue({ ...profile, emailVerified: true })
+    return test
+  }
+
+  it('carries the address through registration', async () => {
+    const { app, auth } = registered()
+    app.requestLogin()
+    app.authMode.value = 'register'
+    Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password', email: '  reader@example.com  ' })
+
+    await app.submitAuth()
+
+    expect(auth.register).toHaveBeenCalledWith(expect.objectContaining({ email: 'reader@example.com' }))
+    expect(app.user.value?.emailVerified).toBe(false)
+  })
+
+  it('sends the bot answer with the registration when a widget is configured', async () => {
+    const vendor = { ready: ref(true), problem: ref(''), pending: ref(false), submit: vi.fn(), reset: vi.fn(), cancel: vi.fn() }
+    const test = setup()
+    test.auth.register.mockResolvedValue(unconfirmed)
+    const app = useCommunity({
+      source: test.source, auth: test.auth, health: async () => true, newKey: () => 'key',
+      outbox: { load: () => [], save: () => undefined }, now: fixedNow,
+      botCheck: vendor as unknown as Dependencies['botCheck'],
+    })
+    app.requestLogin()
+    app.authMode.value = 'register'
+    Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password', email: 'reader@example.com' })
+
+    await app.submitAuth()
+
+    // The widget is shown, and registration happens only once it answers.
+    expect(vendor.submit).toHaveBeenCalledTimes(1)
+    expect(test.auth.register).not.toHaveBeenCalled()
+    const deliver = vendor.submit.mock.calls[0][0] as (answer: unknown) => Promise<void>
+    await deliver({ lot_number: 'lot', captcha_output: 'out', pass_token: 'pass', gen_time: '1' })
+    expect(test.auth.register).toHaveBeenCalledWith(
+      expect.objectContaining({ botCheck: { lot_number: 'lot', captcha_output: 'out', pass_token: 'pass', gen_time: '1' } }),
+    )
+  })
+
+  it('throws away a spent challenge so the next attempt can succeed', async () => {
+    const vendor = { ready: ref(true), problem: ref(''), pending: ref(false), submit: vi.fn(), reset: vi.fn(), cancel: vi.fn() }
+    const test = setup()
+    test.auth.register.mockRejectedValueOnce(new ApiError(400, '验证失败', 'BOT_CHECK_FAILED'))
+    const app = useCommunity({
+      source: test.source, auth: test.auth, health: async () => true, newKey: () => 'key',
+      outbox: { load: () => [], save: () => undefined }, now: fixedNow,
+      botCheck: vendor as unknown as Dependencies['botCheck'],
+    })
+    app.requestLogin()
+    app.authMode.value = 'register'
+    Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password' })
+
+    await app.submitAuth()
+    const deliver = vendor.submit.mock.calls[0][0] as (answer: unknown) => Promise<void>
+    await deliver(null)
+
+    // Without this the next submission reuses a spent answer and is guaranteed to fail too,
+    // which reads to the visitor as "registration is broken".
+    expect(vendor.reset).toHaveBeenCalledTimes(1)
+    expect(app.authError.value).toContain('验证失败')
+  })
+
+  it('does not throw away a challenge the server refused for an unrelated reason', async () => {
+    const vendor = { ready: ref(true), problem: ref(''), pending: ref(false), submit: vi.fn(), reset: vi.fn(), cancel: vi.fn() }
+    const test = setup()
+    test.auth.register.mockRejectedValueOnce(new ApiError(409, 'handle already exists', 'REGISTER_HANDLE_TAKEN'))
+    const app = useCommunity({
+      source: test.source, auth: test.auth, health: async () => true, newKey: () => 'key',
+      outbox: { load: () => [], save: () => undefined }, now: fixedNow,
+      botCheck: vendor as unknown as Dependencies['botCheck'],
+    })
+    app.requestLogin()
+    app.authMode.value = 'register'
+    Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password' })
+
+    await app.submitAuth()
+    await (vendor.submit.mock.calls[0][0] as (answer: unknown) => Promise<void>)(null)
+
+    expect(vendor.reset).not.toHaveBeenCalled()
+  })
+
+  it('asks for another link and reports that it asked, not that one arrived', async () => {
+    const { app, auth } = registered()
+    app.user.value = unconfirmed
+
+    await app.resendVerification()
+
+    expect(auth.requestVerification).toHaveBeenCalledWith('reader@example.com')
+    expect(app.resendState.value).toBe('sent')
+    // The server answers 202 whatever the address, so promising delivery would be a lie.
+    expect(app.message.value).toContain('已重新发送')
+  })
+
+  it('does not ask when the account has no address at all', async () => {
+    const { app, auth } = registered()
+    app.user.value = { ...account, email: null }
+
+    await app.resendVerification()
+
+    expect(auth.requestVerification).not.toHaveBeenCalled()
+  })
+
+  it('spends a verification link from the URL, without needing to be signed in', async () => {
+    const { app, auth } = setup()
+    auth.verify.mockResolvedValue({ ...unconfirmed, emailVerified: true })
+
+    await app.bootstrap('?mode=community&verify=tok-from-mail')
+
+    expect(auth.verify).toHaveBeenCalledWith('tok-from-mail')
+    expect(app.verifyNotice.value?.kind).toBe('ok')
+    // Confirming an address does not sign anyone in.
+    expect(app.user.value).toBeNull()
+  })
+
+  it('refreshes the signed-in account once its own address is confirmed', async () => {
+    const { app, auth } = setup()
+    auth.me.mockResolvedValue(unconfirmed)
+    auth.verify.mockResolvedValue({ ...unconfirmed, emailVerified: true })
+
+    await app.bootstrap('?verify=tok-from-mail')
+
+    expect(auth.me).toHaveBeenCalled()
+    expect(auth.verify).toHaveBeenCalledWith('tok-from-mail')
+    expect(app.user.value?.emailVerified).toBe(true)
+    expect(app.verifyNotice.value?.text).toContain('可以发布路线')
+  })
+
+  it('shows why a link could not be spent', async () => {
+    const { app, auth } = setup()
+    auth.verify.mockRejectedValue(new ApiError(400, '这个链接已失效', 'VERIFY_BAD_TOKEN'))
+
+    await app.bootstrap('?verify=stale-token')
+
+    expect(app.verifyNotice.value?.kind).toBe('error')
+    expect(app.verifyNotice.value?.text).toContain('已失效')
+  })
+
+  it('loads the catalog even when the link in the mail is bad', async () => {
+    const { app, auth, source } = setup()
+    auth.verify.mockRejectedValue(new ApiError(400, '这个链接已失效', 'VERIFY_BAD_TOKEN'))
+
+    await app.bootstrap('?verify=stale-token')
+
+    expect(source.listStories).toHaveBeenCalled()
+    expect(app.busy.value).toBe(false)
   })
 })

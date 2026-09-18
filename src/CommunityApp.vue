@@ -12,12 +12,23 @@ const RETRY_TICK_MS = 30_000
 
 const {
   user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
+  botCheck, verifyNotice, verifying, resendState,
   message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
   draft, path, queued, heldBack, flushing,
   bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
-  requestLogin, cancelLogin, submitAuth, logout,
+  requestLogin, cancelLogin, submitAuth, logout, resendVerification,
   flushOutbox, refreshConnectivity, retryQueued, discardQueued,
 } = useCommunity()
+
+/* An account can read everything while its address is unconfirmed, so this only ever gates
+   publishing. `email` is absent on accounts that predate email registration. */
+const accountEmail = computed(() => user.value?.email ?? '')
+const needsVerification = computed(() => Boolean(accountEmail.value) && user.value?.emailVerified === false)
+
+/* Pulled out of the bot-check object so the template reads them as plain values: refs nested
+   inside a plain object are not unwrapped the way refs returned at the top level are. */
+const botCheckPending = botCheck.pending
+const botCheckProblem = botCheck.problem
 
 let tick: number | undefined
 
@@ -78,6 +89,19 @@ onUnmounted(() => {
 
       <section v-if="busy" class="community-panel">正在加载…</section>
 
+      <!-- Reached from the link in a verification mail. Shown before the account panel because it
+           is the one thing the reader came here to see. -->
+      <section v-if="!busy && verifyNotice" :class="['community-panel', 'verify-panel', verifyNotice.kind]">
+        <div>
+          <small>EMAIL CONFIRMATION</small>
+          <h2>{{ verifyNotice.kind === 'ok' ? '邮箱已确认' : '无法完成确认' }}</h2>
+          <p>{{ verifyNotice.text }}</p>
+        </div>
+        <button v-if="verifyNotice.kind === 'error'" type="button" :disabled="resendState === 'sending'" @click="resendVerification">
+          重新发送确认链接
+        </button>
+      </section>
+
       <template v-else-if="online">
         <section v-if="!activeStory" class="community-panel identity-panel">
           <div>
@@ -85,9 +109,26 @@ onUnmounted(() => {
             <h2>{{ user ? `@${user.handle}` : '访客浏览' }}</h2>
             <p v-if="user">{{ user.displayName }} · 已登录</p>
             <p v-else>登录后即可发布路线和点赞。</p>
+            <p v-if="needsVerification" class="verify-state">
+              邮箱 {{ accountEmail }} 尚未确认：可以继续阅读，确认后才能发布路线。
+            </p>
+            <p v-else-if="user" class="verify-state ok">邮箱 {{ accountEmail }} 已确认。</p>
           </div>
           <button v-if="user" type="button" @click="logout">退出登录</button>
           <button v-else type="button" @click="requestLogin()">登录或注册</button>
+        </section>
+
+        <!-- A standing notice rather than a one-off toast: publishing is refused until this is
+             done, so the reason has to stay visible while the reader writes. -->
+        <section v-if="!activeStory && needsVerification" class="community-panel verify-panel">
+          <div>
+            <small>CONFIRM YOUR EMAIL</small>
+            <h2>还差一步就能发布路线</h2>
+            <p>我们向 {{ accountEmail }} 发送了确认链接。点开链接即可，阅读和点赞不受影响。</p>
+          </div>
+          <button type="button" :disabled="resendState === 'sending'" @click="resendVerification">
+            {{ resendState === 'sending' ? '正在发送…' : resendState === 'sent' ? '已重新发送' : '重新发送确认链接' }}
+          </button>
         </section>
 
         <section v-if="!activeStory && (queued.length || heldBack.length)" class="community-panel outbox-panel">
@@ -232,18 +273,26 @@ onUnmounted(() => {
 
     <div v-if="authOpen" class="community-overlay" @click.self="cancelLogin">
       <form class="community-composer auth-form" role="dialog" aria-modal="true" aria-label="社区账号" @submit.prevent="submitAuth">
-        <button class="close" type="button" :disabled="authBusy" @click="cancelLogin">×</button>
+        <button class="close" type="button" :disabled="authBusy || botCheckPending" @click="cancelLogin">×</button>
         <small>COMMUNITY ACCOUNT</small>
         <h2>{{ authMode === 'login' ? '登录社区' : '创建社区账号' }}</h2>
         <p>账号密码只用于确认你的作者身份。</p>
         <label>Handle<input v-model="authDraft.handle" minlength="2" maxlength="32" required /></label>
         <label v-if="authMode === 'register'">显示名称<input v-model="authDraft.displayName" maxlength="64" required /></label>
+        <!-- Optional to the schema and required by whichever deployment asks for a confirmed
+             address. The server decides, and answers REGISTER_EMAIL_REQUIRED if it must. -->
+        <label v-if="authMode === 'register'">
+          邮箱
+          <input v-model="authDraft.email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" />
+          <small class="field-note">用于确认身份；确认前可以阅读，确认后才能发布路线。</small>
+        </label>
         <label>密码<input v-model="authDraft.password" type="password" minlength="8" maxlength="128" required /></label>
         <p v-if="authError" role="alert">{{ authError }}</p>
-        <button class="button-ink publish" type="submit" :disabled="authBusy">
-          {{ authMode === 'login' ? '登录' : '注册并登录' }}<span>→</span>
+        <p v-if="botCheckProblem" role="alert">{{ botCheckProblem }}</p>
+        <button class="button-ink publish" type="submit" :disabled="authBusy || botCheckPending">
+          {{ botCheckPending ? '请在验证组件中完成验证…' : authMode === 'login' ? '登录' : '注册并登录' }}<span>→</span>
         </button>
-        <button class="auth-switch" type="button" :disabled="authBusy" @click="authMode = authMode === 'login' ? 'register' : 'login'">
+        <button class="auth-switch" type="button" :disabled="authBusy || botCheckPending" @click="authMode = authMode === 'login' ? 'register' : 'login'">
           {{ authMode === 'login' ? '没有账号？创建一个' : '已有账号？去登录' }}
         </button>
       </form>

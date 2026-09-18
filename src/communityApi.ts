@@ -48,14 +48,36 @@ export interface CommunityUser {
   handle: string
   display_name: string
   bio: string
+  email: string | null
+  email_verified: boolean
   created_at: string
   updated_at: string
 }
 
+/**
+ * What the bot-check widget produced, in the shape the server's BotCheckIn accepts.
+ *
+ * One nested object rather than provider fields spread across the registration body: the form
+ * never learns which provider is in play, so swapping GeeTest for something else does not
+ * change this type.
+ */
+export interface BotCheckAnswer {
+  token?: string
+  lot_number?: string
+  captcha_output?: string
+  pass_token?: string
+  gen_time?: string
+}
+
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string) {
+  /** The server's machine-readable code, when it sent one. The form branches on this rather
+   *  than on the message, because branching on displayed prose is how translations break. */
+  public readonly code: string | null
+
+  constructor(public readonly status: number, message: string, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
+    this.code = code
   }
 }
 
@@ -70,7 +92,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const message = typeof detail?.detail === 'string' ? detail.detail
       : Array.isArray(detail?.detail) ? detail.detail.map((item: { msg?: string }) => item.msg || '输入无效').join('；')
       : `社区服务请求失败（${response.status}）`
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, message, typeof detail?.code === 'string' ? detail.code : null)
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
@@ -85,15 +107,31 @@ export async function checkCommunityApi(): Promise<boolean> {
   }
 }
 
-export function registerCommunityUser(input: { handle: string; displayName: string; password: string }) {
+export function registerCommunityUser(input: { handle: string; displayName: string; password: string; email?: string; botCheck?: BotCheckAnswer | null }) {
   return request<CommunityUser>('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ handle: input.handle, display_name: input.displayName, password: input.password }),
+    body: JSON.stringify({
+      handle: input.handle, display_name: input.displayName, password: input.password,
+      email: input.email || null,
+      // Omitted entirely when there is nothing to send: the server decides whether a check is
+      // required, and an absent object is how a deployment with the gate off says "nothing asked".
+      ...(input.botCheck ? { bot_check: input.botCheck } : {}),
+    }),
   })
 }
 
 export function loginCommunityUser(input: { handle: string; password: string }) {
   return request<CommunityUser>('/auth/login', { method: 'POST', body: JSON.stringify({ handle: input.handle, password: input.password }) })
+}
+
+/** Ask for another verification link. The server answers 202 whether or not the address exists,
+ *  so there is nothing to branch on here beyond "the request was accepted". */
+export function requestVerificationEmail(email: string) {
+  return request<void>('/auth/request-verify-token', { method: 'POST', body: JSON.stringify({ email }) })
+}
+
+export function verifyCommunityEmail(token: string) {
+  return request<CommunityUser>('/auth/verify', { method: 'POST', body: JSON.stringify({ token }) })
 }
 
 export function logoutCommunityUser() {

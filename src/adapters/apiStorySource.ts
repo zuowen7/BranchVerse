@@ -2,7 +2,8 @@ import {
   createRemoteBranch, getRemoteLineage, getRemoteNode, getRemoteStory,
   listRemoteNodes, listRemoteStories, recordRemoteEvent, setRemoteLike,
   getCommunityUser, loginCommunityUser, registerCommunityUser, logoutCommunityUser,
-  type RemoteNode, type RemoteStory, type CommunityUser,
+  requestVerificationEmail, verifyCommunityEmail,
+  type BotCheckAnswer, type RemoteNode, type RemoteStory, type CommunityUser,
 } from '../communityApi'
 import type { StoryDataSource } from '../domain/dataSource'
 import type { CreatorProfile, StoryMeta, StoryNode } from '../types'
@@ -28,13 +29,19 @@ export function nodeFromApi(node: RemoteNode): StoryNode {
 }
 
 function accountFromApi(user: CommunityUser): CreatorProfile {
-  return { id: user.id, handle: user.handle, displayName: user.display_name, bio: user.bio, joinedAt: user.created_at }
+  return {
+    id: user.id, handle: user.handle, displayName: user.display_name, bio: user.bio,
+    joinedAt: user.created_at, email: user.email, emailVerified: user.email_verified,
+  }
 }
 
 export const communityAuth = {
   me: async () => accountFromApi(await getCommunityUser()),
   login: async (input: { handle: string; password: string }) => accountFromApi(await loginCommunityUser(input)),
-  register: async (input: { handle: string; password: string; displayName: string }) => accountFromApi(await registerCommunityUser(input)),
+  register: async (input: { handle: string; password: string; displayName: string; email?: string; botCheck?: BotCheckAnswer | null }) =>
+    accountFromApi(await registerCommunityUser(input)),
+  requestVerification: requestVerificationEmail,
+  verify: async (token: string) => accountFromApi(await verifyCommunityEmail(token)),
   logout: logoutCommunityUser,
 }
 

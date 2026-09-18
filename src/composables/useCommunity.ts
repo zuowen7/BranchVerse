@@ -1,6 +1,6 @@
 import { reactive, ref } from 'vue'
 import { apiStorySource, communityAuth } from '../adapters/apiStorySource'
-import { ApiError, checkCommunityApi } from '../communityApi'
+import { ApiError, checkCommunityApi, type BotCheckAnswer } from '../communityApi'
 import type { PublishRoute, StoryDataSource, StoryLineage } from '../domain/dataSource'
 import {
   classifyFailure, createQueuedPublication, heldForOtherAccounts, queuePublication,
@@ -8,6 +8,7 @@ import {
 } from '../domain/outbox'
 import { loadOutbox, saveOutbox } from '../outboxStorage'
 import type { CreatorProfile, RankingMode, StoryMeta, StoryNode } from '../types'
+import { createBotCheck } from './useBotCheck'
 import { useComposer } from './useComposer'
 import { useReader } from './useReader'
 
@@ -16,20 +17,35 @@ type PendingAction =
   | { type: 'compose'; storyId: string; node: StoryNode }
   | { type: 'publish' }
 
-interface Dependencies {
+/** The slice of the auth adapter this composable drives, so a test can fake only what is called. */
+export interface CommunityAuth {
+  me(): Promise<CreatorProfile>
+  login(input: { handle: string; password: string }): Promise<CreatorProfile>
+  register(input: { handle: string; password: string; displayName: string; email?: string; botCheck?: BotCheckAnswer | null }): Promise<CreatorProfile>
+  requestVerification(email: string): Promise<void>
+  verify(token: string): Promise<CreatorProfile>
+  logout(): Promise<void>
+}
+
+export interface Dependencies {
   source: StoryDataSource & { getStory(id: string): Promise<StoryMeta> }
-  auth: typeof communityAuth
+  auth: CommunityAuth
   health: () => Promise<boolean>
   newKey: () => string
   outbox: { load: () => Outbox; save: (outbox: Outbox) => void }
   now: () => Date
+  botCheck: ReturnType<typeof createBotCheck>
 }
 
 export function useCommunity(dependencies: Partial<Dependencies> = {}) {
-  const { source, auth, health, newKey, outbox: outboxStore, now } = {
+  const { source, auth, health, newKey, outbox: outboxStore, now, botCheck } = {
     source: apiStorySource, auth: communityAuth, health: checkCommunityApi,
     newKey: () => crypto.randomUUID(), outbox: { load: loadOutbox, save: saveOutbox },
-    now: () => new Date(), ...dependencies,
+    now: () => new Date(),
+    // Constructed here, while the app mounts, because the vendor requires the widget to be
+    // initialized during page load to collect the behavioural data it decides on. See useBotCheck.
+    botCheck: createBotCheck({ captchaId: import.meta.env.VITE_GEETEST_CAPTCHA_ID }),
+    ...dependencies,
   }
   const reader = useReader()
   const user = ref<CreatorProfile | null>(null)
@@ -44,7 +60,10 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const authMode = ref<'login' | 'register'>('login')
   const authError = ref('')
   const message = ref('正在连接社区…')
-  const authDraft = reactive({ handle: '', displayName: '', password: '' })
+  const authDraft = reactive({ handle: '', displayName: '', email: '', password: '' })
+  const verifyNotice = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const verifying = ref(false)
+  const resendState = ref<'idle' | 'sending' | 'sent'>('idle')
   const stories = ref<StoryMeta[]>([])
   const activeStory = ref<StoryMeta | null>(null)
   const current = ref<StoryNode | null>(null)
@@ -155,6 +174,8 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     authOpen.value = false
     authError.value = ''
     authDraft.password = ''
+    // An attempt nobody is waiting for any more: its answer must not arrive and submit later.
+    botCheck.cancel()
   }
 
   function failed(error: unknown, action?: PendingAction) {
@@ -323,15 +344,51 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     authBusy.value = true
     authError.value = ''
     authDraft.handle = authDraft.handle.trim().replace(/^@/, '')
-    try {
-      user.value = authMode.value === 'register' ? await auth.register(authDraft) : await auth.login(authDraft)
-    } catch (error) {
-      authError.value = errorText(error)
+    authDraft.email = authDraft.email.trim()
+    if (authMode.value === 'login') {
+      try {
+        user.value = await auth.login(authDraft)
+      } catch (error) {
+        authError.value = errorText(error)
+        return
+      } finally { authBusy.value = false }
+      await afterSignIn()
       return
-    } finally { authBusy.value = false }
+    }
+    // Registration goes through the widget when one is configured. When the backend has the bot
+    // check off there is no widget at all, and the server decides what an absent answer means.
+    if (!botCheck.ready.value) {
+      try {
+        user.value = await auth.register(authDraft)
+      } catch (error) {
+        authError.value = errorText(error)
+        return
+      } finally { authBusy.value = false }
+      await afterSignIn()
+      return
+    }
+    await botCheck.submit(async (answer) => {
+      try {
+        user.value = await auth.register({ ...authDraft, botCheck: answer })
+      } catch (error) {
+        authError.value = errorText(error)
+        // A spent or refused answer must be thrown away, or the next attempt is guaranteed to
+        // fail as well and the form reads as broken rather than as "try once more".
+        if (error instanceof ApiError && (error.code === 'BOT_CHECK_FAILED' || error.code === 'BOT_CHECK_EXPIRED')) {
+          botCheck.reset()
+        }
+        return
+      } finally { authBusy.value = false }
+      await afterSignIn()
+    })
+  }
+
+  /** Everything that follows a successful sign-in, whichever route reached it. */
+  async function afterSignIn() {
     authOpen.value = false
     authDraft.password = ''
-    message.value = `已登录：@${user.value.handle}`
+    resendState.value = 'idle'
+    message.value = `已登录：@${user.value!.handle}`
     refreshHeldBack()
     const action = pendingAction.value
     pendingAction.value = null
@@ -360,17 +417,70 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     } catch (error) { failed(error) }
   }
 
+  /** Ask for another confirmation link.
+   *
+   * The server answers 202 whether or not the address exists, so the wording here must not
+   * promise that a message was sent - it says what was asked, not what the server knows.
+   */
+  async function resendVerification() {
+    const email = user.value?.email
+    if (!email || resendState.value === 'sending') return
+    resendState.value = 'sending'
+    try {
+      await auth.requestVerification(email)
+      resendState.value = 'sent'
+      message.value = `已重新发送确认链接到 ${email}，请查看收件箱（以及垃圾邮件箱）。`
+    } catch (error) {
+      resendState.value = 'idle'
+      failed(error)
+    }
+  }
+
+  /** Spend a `?verify=` token from the link in the mail.
+   *
+   * A reader may follow this on a device where they are not signed in, so it works without a
+   * session and never grants one: confirming an address is not signing in as its owner.
+   */
+  async function verifyEmailToken(token: string) {
+    if (verifying.value) return
+    verifying.value = true
+    verifyNotice.value = null
+    try {
+      const verified = await auth.verify(token)
+      // The session belongs to whoever is signed in, so its account is only refreshed when the
+      // confirmed address is theirs.
+      if (user.value?.id === verified.id) user.value = verified
+      verifyNotice.value = {
+        kind: 'ok',
+        text: user.value?.id === verified.id
+          ? '邮箱已确认，现在可以发布路线了。'
+          : `@${verified.handle} 的邮箱已确认。如果这是你的账号，登录后即可发布路线。`,
+      }
+      message.value = verifyNotice.value.text
+    } catch (error) {
+      const text = errorText(error)
+      verifyNotice.value = { kind: 'error', text }
+      message.value = text
+    } finally { verifying.value = false }
+  }
+
   async function bootstrap(search = '') {
     busy.value = true
+    const params = new URLSearchParams(search)
+    const token = params.get('verify')
     try {
       online.value = await health()
       if (!online.value) { message.value = '社区服务未启动，请先启动后端，再刷新页面。'; return }
       try { user.value = await auth.me() }
       catch (error) { if (!(error instanceof ApiError && error.status === 401)) throw error }
       refreshHeldBack()
+      // Only now, because owning the confirmed account is decided against the session: whether
+      // the notice may say "you can publish now" depends on who is signed in. This costs one
+      // request of latency on a link click, and the alternative is telling a reader that someone
+      // else's address was confirmed.
+      if (token) await verifyEmailToken(token)
       stories.value = await source.listStories()
       message.value = user.value ? `已登录：@${user.value.handle}` : '正在以访客身份浏览共享社区'
-      const params = new URLSearchParams(search)
       const storyId = params.get('story')
       if (storyId) {
         const story = await source.getStory(storyId)
@@ -378,17 +488,21 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       }
       // A reload is exactly when a queued route needs another chance.
       await flushOutbox()
+      // Last, so the outcome of the link is what the reader sees rather than being overwritten
+      // by the sign-in banner a line above.
+      if (verifyNotice.value) message.value = verifyNotice.value.text
     } catch (error) { failed(error) }
     finally { busy.value = false }
   }
 
   return {
     user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
+    botCheck, verifyNotice, verifying, resendState,
     message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
     draft, pendingAction, currentId: reader.currentId, path: reader.path,
     queued, heldBack, flushing,
     bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
-    requestLogin, cancelLogin, submitAuth, logout,
+    requestLogin, cancelLogin, submitAuth, logout, resendVerification, verifyEmailToken,
     flushOutbox, refreshConnectivity, retryQueued, discardQueued,
   }
 }

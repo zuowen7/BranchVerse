@@ -7,6 +7,10 @@ export interface CreatorProfile {
   displayName: string
   bio: string
   joinedAt: string
+  /** Absent on accounts that predate email registration, and where the address is optional. */
+  email?: string | null
+  /** Whether publishing is allowed yet. False for an account waiting on a confirmation link. */
+  emailVerified?: boolean
 }
 
 export interface BranchProvenance {
