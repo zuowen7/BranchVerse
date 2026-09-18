@@ -122,7 +122,7 @@
 | --- | --- |
 | ESLint（TS + Vue 3，flat config） | `eslint.config.js`，`npm run lint` |
 | Prettier（已配置，**故意不进 CI**） | `.prettierrc.json`；`npm run format` 手动使用 |
-| 提交钩子（**未安装**，见 `engineering-standards.md`） | `simple-git-hooks` + `lint-staged`，需本机 `npx simple-git-hooks` |
+| 提交钩子 | `simple-git-hooks` + `lint-staged`：**每个开发者各自 `npx simple-git-hooks`**；只跑 `eslint --fix` / `ruff check --fix`，不含格式化（见 `engineering-standards.md`） |
 | 覆盖率 + 阈值门禁 | `vite.config.ts` → `thresholds`（**实测后定为** statements/lines/functions ≥65%，branches ≥75%） |
 | Python 静态分析 | `server/ruff.toml` + CI `api` job |
 | 依赖漏洞双通道 | CI `audit` job：`npm audit --audit-level=high` + `pip-audit` |

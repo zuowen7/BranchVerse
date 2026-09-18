@@ -26,24 +26,31 @@ PYTHONPATH=. pytest -q  # 后端测试
 
 ### 提交前的自动拦截
 
-> **尚未启用。** `package.json` 里的 `simple-git-hooks` 与 `lint-staged` 配置已就位，但**没有装**——它会在安装时改写每个开发者本机的 `.git/hooks`，那是个人的环境决定，不该由一个 commit 替人做主。
-
-想启用就在本机跑一次：
+钩子**已在本机安装**，但**每个开发者各自装一次**——它改写的是你自己 checkout 里的 `.git/hooks`，不该由仓库的 `npm ci` 替你决定：
 
 ```bash
-npm install            # 装好依赖
-npx simple-git-hooks   # 把钩子写进 .git/hooks
+npm install            # 装好依赖（含 lint-staged）
+npx simple-git-hooks   # 把钩子写进本机 .git/hooks
 ```
 
 启用后 `git commit` 会自动跑：
 
-- `.ts` / `.vue` → `prettier --write` → `eslint --fix`
-- `.js/.json/.md/.css/.html` → `prettier --write`
-- `server/**/*.py` → `ruff check --fix` → `ruff format`
+- `.ts` / `.vue` → `eslint --fix`
+- `server/**/*.py` → `ruff check --fix`
 
-> **`package.json` 里没有 `prepare` 钩子，所以 `npm ci` 不会自动装它。** 原文写作"由 `prepare` 钩子自动完成"是不成立的——那种写法还会让每次 CI 安装都去改 runner 的 `.git/hooks`，属于副作用。
+**就这两条。钩子只纠错，不重排。**
+
+> 原始配置里还有 `prettier --write` 和 `ruff format`，**已移除**，理由是实测的：`ruff format` 会重写 `app` 与 `tests` 共 **1688 行**，`prettier` 想动 **64 个文件**。两者重排的都是这个仓库**故意选定的风格**——SQL 层的宽行、折行的错误信息、从上往下读的 promise 链。开启它们意味着**下一个碰这些文件的人，会在一次无关提交里附带上整个文件的格式重写**。那就是被挡在 CI 外面的"一次性大重排"，只是换了个入口从提交钩子进来。
+>
+> 想要格式化时显式跑 `npm run format`。**格式是个决定，不该是提交时的副作用。**
+
+**钩子跑的是"改得动"的规则**（未使用绑定、坏 import、死变量），不是全套检查——测试和覆盖率在 CI，它们太慢不适合放在提交路径上。
+
+> **`package.json` 里没有 `prepare` 钩子**，所以 `npm ci` 不会自动装它。原始文档写作"由 `prepare` 钩子自动完成"是不成立的；那种写法还会让每次 CI 安装都去改 runner 的 `.git/hooks`，属于副作用。
 
 **绕过钩子（`git commit --no-verify`）只允许在一种场景下发生：你正在把一次性探险推给 CI 之前。CI 不会因为你心软而放行。**
+
+需要临时跳过时，`SKIP_SIMPLE_GIT_HOOKS=1 git commit ...` 比 `--no-verify` 更明确——它跳过的是这一个钩子，而不是所有钩子。
 
 ### CI 的五个 job，各自代表一种"不许做的事"
 
