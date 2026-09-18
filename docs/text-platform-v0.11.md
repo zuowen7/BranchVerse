@@ -1507,21 +1507,34 @@ Creator 创建 Original 以后，即使未来 grant 被撤销，既有 Story 的
 
 ---
 
-# 23. 内容删除与修改：先做最小策略
+# 23. 内容修改、治理与删除：保留 Graph identity
 
-不要在 v0.11 做复杂 version history。
+不要在 v0.11 做完整 version history，但“管理员隐藏某个 node”必须有真实的数据语义，不能只写一句产品要求。
 
-但上线给陌生人之前，需要至少有一个“止血手段”。
+第一版最低模型：
 
-建议最低要求：
+~~~text
+moderation_state = active | hidden | redacted
+~~~
 
-- 管理员能隐藏某个 node；
-- 被隐藏 node 不进入正常 choices / discovery；
-- 不直接物理删除，避免破坏 descendants provenance。
+适用于至少 Node；Story 级治理与 Creator/Variant lifecycle 一起落地。
 
-第一版甚至可以是 CLI / 管理脚本，不需要 admin UI。
+规则：
 
-用户自助编辑、撤回、版本历史放后续。
+- hidden/redacted 不进入正常 choices / Library / Search / Map 展开 / 新 branch / 新 Variant；
+- 不直接物理删除中间 graph node；
+- descendants/provenance 继续引用稳定 node id；
+- Reader/Lineage 必要时显示“来源内容不可用”占位，而不是泄漏正文；
+- 第一版可以只有 CLI/admin script，不需要 admin UI。
+
+普通作者对**已发布且已有 descendants** 的内容暂不支持破坏性编辑。未来用 NodeRevision 解决。
+
+Account deletion 需要区分：
+
+- 已发布内容：匿名化并保留 graph anchor；
+- 未发布 draft：默认应删除，不应因为旧的“保留 published graph”逻辑而永久保存私人草稿。
+
+完整状态矩阵见 Creator/Variant 文档与 architecture audit。
 
 ---
 
