@@ -77,6 +77,29 @@ limit - 1` and both be allowed.
 
 ## 5. Design: client identity
 
+Which address becomes a throttle key depends on how many proxies are in front, and getting it
+wrong is silent: the limits keep working, they just stop meaning anything.
+
+| `TRUST_PROXY` | `BEHIND_CLOUDFLARE` | Key comes from |
+| --- | --- | --- |
+| 0 | 0 | the socket peer; no header can influence it |
+| 1 | 0 | the right-most `X-Forwarded-For` entry, which the single trusted hop appended |
+| 1 | 1 | `CF-Connecting-IP`, falling back to the forwarded chain |
+
+The middle row is the one that breaks when Cloudflare is added. Cloudflare appends its own
+address, so it becomes the right-most entry and every visitor ends up behind one shared
+budget — the site gets ten logins a minute in total. `BEHIND_CLOUDFLARE=1` reads the header
+Cloudflare sets for the real client instead.
+
+**The flag is a trust decision with a prerequisite.** A request that reaches the origin
+without passing through Cloudflare can set `CF-Connecting-IP` itself and choose its own key,
+which is indistinguishable from having no limit. Before turning it on, remove every path that
+skips Cloudflare — most often the platform's own generated domain — or add a shared secret
+header at the edge and require it here.
+
+Startup refuses `BEHIND_CLOUDFLARE=1` with `TRUST_PROXY=0`, because the fallback would then be
+the platform's edge rather than the visitor.
+
 The throttle key is `"{action}:{client_ip}"`. Resolving the client IP correctly is the
 part most likely to be wrong, in both directions:
 

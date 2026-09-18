@@ -16,7 +16,9 @@ def _enforce_rate_limit(request: Request, action: str) -> None:
     docs/security-hardening.md for why every attempt counts, not only failures.
     """
     settings = request.app.state.settings
-    client = resolve_client_ip(request, trust_proxy=settings.trust_proxy)
+    client = resolve_client_ip(
+        request, trust_proxy=settings.trust_proxy, behind_cloudflare=settings.behind_cloudflare
+    )
     decision = request.app.state.auth_limiter.check(f"{action}:{client}")
     if not decision.allowed:
         raise TooManyRequests(

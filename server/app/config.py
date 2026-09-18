@@ -23,6 +23,7 @@ class Settings:
     publish_rate_limit_attempts: int
     publish_rate_limit_window_seconds: int
     trust_proxy: bool
+    behind_cloudflare: bool
     docs_enabled: bool
 
 
@@ -77,6 +78,13 @@ def validate_settings(settings: Settings) -> None:
         settings.publish_rate_limit_attempts,
         settings.publish_rate_limit_window_seconds,
     )
+    if settings.behind_cloudflare and not settings.trust_proxy:
+        raise ConfigurationError(
+            "BRANCHVERSE_BEHIND_CLOUDFLARE=1 requires BRANCHVERSE_TRUST_PROXY=1. Cloudflare is "
+            "a proxy: with trust_proxy off, a request that arrives without CF-Connecting-IP "
+            "falls back to the socket peer, which is the platform's edge rather than the "
+            "visitor, and every visitor then shares one throttle budget."
+        )
 
 
 def load_settings() -> Settings:
@@ -94,6 +102,7 @@ def load_settings() -> Settings:
         publish_rate_limit_attempts=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_ATTEMPTS", 20),
         publish_rate_limit_window_seconds=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_WINDOW_SECONDS", 300),
         trust_proxy=_env_flag("BRANCHVERSE_TRUST_PROXY", default=False),
+        behind_cloudflare=_env_flag("BRANCHVERSE_BEHIND_CLOUDFLARE", default=False),
         docs_enabled=_env_flag("BRANCHVERSE_DOCS_ENABLED", default=True),
     )
     validate_settings(settings)
