@@ -6,6 +6,8 @@
 >
 > Out of scope: 故事图模型、路线血缘、ranking、publication outbox 的可靠性语义、AI 创作、推荐系统、PostgreSQL。
 
+> Architecture note (2026-09-18): capability names in this document follow the audited Creator/Variant model. Creator status only grants creation of new Original Stories; Variant ownership and Canon management are resource-level permissions. See [architecture audit](architecture-audit-2026-09-18.md).
+
 ---
 
 ## 0. 结论
