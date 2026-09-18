@@ -51,6 +51,16 @@ export const GEETEST_SCRIPT_SRC = 'https://static.geetest.com/v4/gt4.js'
 const SCRIPT_LOAD_TIMEOUT_MS = 10_000
 const DEFAULT_LANGUAGE = 'zho'
 
+/**
+ * The hidden field's name, in one place, because it has to match on both sides.
+ *
+ * The server refuses a registration that fills it (`RegisterIn.company_website`). It is named
+ * and labelled like a plausible field on purpose: scripts that target registration forms fill
+ * every input they find, and look for `website`/`url`/`company`. A field named `honeypot` is
+ * one they have been told to skip.
+ */
+export const HONEYPOT_FIELD = 'company_website'
+
 /** Attach the vendor script once per page, however many times it is asked for. */
 let geetestScript: Promise<GeetestGlobal> | null = null
 

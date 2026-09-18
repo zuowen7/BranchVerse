@@ -227,6 +227,71 @@ def test_only_the_documented_errors_carry_a_code(app_factory):
     assert "code" not in invalid.json()
 
 
+# --- the hidden field ------------------------------------------------------------------------
+
+
+def test_a_registration_that_fills_the_hidden_field_is_refused(app_factory):
+    """A field no person can see, filled in, is the cheapest bot signal there is."""
+    app, _ = app_factory(provider="turnstile")
+
+    with TestClient(app) as client:
+        refused = client.post("/api/v1/auth/register", json=body(company_website="https://spam.example.com", bot_check={"token": "a-token"}))
+
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "BOT_CHECK_FAILED"
+
+
+def test_the_hidden_field_does_not_spend_a_verification(app_factory):
+    """They are metered by the provider, and a request we would never serve must not burn one."""
+    app, seen = app_factory(provider="turnstile")
+
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/register", json=body(company_website="x", bot_check={"token": "a-token"}))
+
+    assert seen == []
+
+
+def test_an_empty_hidden_field_is_what_a_person_sends(app_factory):
+    """The field is in the form, so an empty string and an absent key both have to be accepted."""
+    app, _ = app_factory(provider="turnstile")
+
+    with TestClient(app) as client:
+        for index, empty in enumerate(["", "   ", None]):
+            created = client.post("/api/v1/auth/register", json=body(handle=f"reader{index}", company_website=empty, bot_check={"token": "a-token"}))
+            assert created.status_code == 201, created.text
+
+
+def test_the_hidden_field_is_ignored_when_the_provider_is_off(app_factory):
+    """Local development and CI post whatever the form holds, and must keep working."""
+    app, _ = app_factory(provider="off")
+
+    with TestClient(app) as client:
+        created = client.post("/api/v1/auth/register", json=body(company_website="https://spam.example.com"))
+
+    assert created.status_code == 201
+
+
+def test_the_refusal_does_not_say_which_field_gave_it_away(app_factory):
+    """A script must not be able to tell, or it tunes around the field in one retry."""
+    app, _ = app_factory(provider="turnstile", outcome=BotCheckOutcome.REJECTED)
+
+    with TestClient(app) as client:
+        trapped = client.post("/api/v1/auth/register", json=body(company_website="x", bot_check={"token": "a-token"}))
+        refused = client.post("/api/v1/auth/register", json=body(bot_check={"token": "a-token"}))
+
+    assert trapped.json() == refused.json()
+
+
+def test_a_trapped_registration_leaves_no_account_behind(app_factory):
+    app, _ = app_factory(provider="turnstile")
+
+    with TestClient(app) as client:
+        client.post("/api/v1/auth/register", json=body(company_website="x", bot_check={"token": "a-token"}))
+        login = client.post("/api/v1/auth/login", json={"handle": "writer", "password": "a-long-enough-password"})
+
+    assert login.status_code == 401
+
+
 # --- configuration boundaries -------------------------------------------------------------
 
 

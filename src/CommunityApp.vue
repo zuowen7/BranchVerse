@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import ComposerFields from './components/ComposerFields.vue'
 import RouteChoices from './components/RouteChoices.vue'
 import { useCommunity } from './composables/useCommunity'
+import { HONEYPOT_FIELD } from './composables/useBotCheck'
 /* Owned here, not by main.ts, so the local product never downloads it. main.ts loads this
    component on demand for that reason. The .community-page scoping in architecture.test.ts
    is now a second line of defence rather than the only one. */
@@ -287,6 +288,23 @@ onUnmounted(() => {
           <small class="field-note">用于确认身份；确认前可以阅读，确认后才能发布路线。</small>
         </label>
         <label>密码<input v-model="authDraft.password" type="password" minlength="8" maxlength="128" required /></label>
+        <!-- The hidden field. Off-screen rather than display:none, because scripts that fill
+             every input sometimes skip what a browser would not render. A person never sees it,
+             never tabs into it, and posts it empty; the server refuses a registration that
+             fills it. The name must match RegisterIn.company_website on the server. -->
+        <div class="form-decoy" aria-hidden="true">
+          <label>
+            公司网站
+            <input
+              v-model="authDraft.companyWebsite"
+              type="text"
+              :name="HONEYPOT_FIELD"
+              tabindex="-1"
+              autocomplete="off"
+              maxlength="200"
+            />
+          </label>
+        </div>
         <p v-if="authError" role="alert">{{ authError }}</p>
         <p v-if="botCheckProblem" role="alert">{{ botCheckProblem }}</p>
         <button class="button-ink publish" type="submit" :disabled="authBusy || botCheckPending">

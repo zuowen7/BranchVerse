@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import logging
+
 from fastapi import APIRouter, Depends, Request, Response, status
 
 from ..botcheck import BotCheckOutcome
@@ -29,6 +33,36 @@ def _enforce_rate_limit(request: Request, action: str) -> None:
             "too many attempts, try again later",
             headers={"Retry-After": str(decision.retry_after_seconds)},
         )
+
+
+logger = logging.getLogger(__name__)
+
+
+def _enforce_no_filling_of_the_hidden_field(request: Request, payload: RegisterIn) -> None:
+    """Refuse a registration that filled in a field no person can see.
+
+    The field is named and labelled like a plausible one so that a script filling every input
+    in the form fills this too. The name matters: bots that target registration forms look for
+    `website`, `url` and `company`, and a field called `honeypot` or `trap` is a field they
+    have been told to skip.
+
+    This runs before the provider check on purpose. A submission whose fields give it away
+    should not spend a verification: they are metered by the provider, and burning one on a
+    request we would never serve is waste an attacker controls.
+
+    Silent to the caller: the refusal is worded and coded exactly like a failed provider check,
+    so a script cannot tell which of its fields gave it away and tune around it. The log is
+    where the difference lives, because a honeypot that nobody counts is a honeypot nobody
+    knows is working.
+
+    Inert while `BRANCHVERSE_BOT_CHECK=off`, which is how local development and CI register.
+    """
+    if request.app.state.settings.bot_check == "off":
+        return
+    if not (payload.company_website or "").strip():
+        return
+    logger.warning("refused a registration that filled the hidden field (%s)", request.url.path)
+    raise InvalidOperation("the bot check failed", code="BOT_CHECK_FAILED")
 
 
 def _enforce_not_a_bot(request: Request, payload: BotCheckIn | None) -> None:
@@ -80,6 +114,9 @@ def _user_out(user: dict) -> dict:
 def register(payload: RegisterIn, request: Request, response: Response) -> dict:
     settings = request.app.state.settings
     _enforce_rate_limit(request, "register")
+    # Free, and it runs first: a script that fills every field never reaches the provider, so it
+    # never spends a verification the provider meters.
+    _enforce_no_filling_of_the_hidden_field(request, payload)
     _enforce_not_a_bot(request, payload.bot_check)
     if settings.require_verified_email and not payload.email:
         # Refused before the account exists. An account that can never be confirmed can never

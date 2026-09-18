@@ -21,7 +21,7 @@ type PendingAction =
 export interface CommunityAuth {
   me(): Promise<CreatorProfile>
   login(input: { handle: string; password: string }): Promise<CreatorProfile>
-  register(input: { handle: string; password: string; displayName: string; email?: string; botCheck?: BotCheckAnswer | null }): Promise<CreatorProfile>
+  register(input: { handle: string; password: string; displayName: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }): Promise<CreatorProfile>
   requestVerification(email: string): Promise<void>
   verify(token: string): Promise<CreatorProfile>
   logout(): Promise<void>
@@ -60,7 +60,9 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const authMode = ref<'login' | 'register'>('login')
   const authError = ref('')
   const message = ref('正在连接社区…')
-  const authDraft = reactive({ handle: '', displayName: '', email: '', password: '' })
+  // `companyWebsite` is the hidden field a person cannot reach; it is only ever filled by
+  // something filling every input, which is the signal. See the register form.
+  const authDraft = reactive({ handle: '', displayName: '', email: '', password: '', companyWebsite: '' })
   const verifyNotice = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const verifying = ref(false)
   const resendState = ref<'idle' | 'sending' | 'sent'>('idle')
@@ -387,6 +389,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   async function afterSignIn() {
     authOpen.value = false
     authDraft.password = ''
+    authDraft.companyWebsite = ''
     resendState.value = 'idle'
     message.value = `已登录：@${user.value!.handle}`
     refreshHeldBack()

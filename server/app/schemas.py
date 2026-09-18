@@ -50,6 +50,8 @@ class RegisterIn(UserUpsert):
     email: str | None = Field(default=None, max_length=254)
     # Absent for local development and CI, where the provider is "off" and nothing is asked.
     bot_check: BotCheckIn | None = None
+    # A field no person can see or fill. See the route for why it is named what it is named.
+    company_website: str | None = Field(default=None, max_length=200)
 
     @field_validator("display_name", mode="before")
     @classmethod

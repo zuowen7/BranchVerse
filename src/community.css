@@ -120,6 +120,18 @@
 
 .community-page .auth-form .field-note  { display: block; margin-top: 6px; font-size: 10px; letter-spacing: .3px; color: var(--muted); }
 
+/* The hidden field. Off-screen rather than `display: none` or `visibility: hidden`, because
+   enough form-filling scripts skip an input the browser would not render, and being filled is
+   the entire point. A person cannot see it, cannot tab into it, and posts it empty. */
+.community-page .auth-form .form-decoy  {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 /* ---------- outbox ---------- */
 
 .community-page .outbox-panel ul  { list-style: none; padding: 0; margin: 16px 0 0; }

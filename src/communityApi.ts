@@ -107,12 +107,15 @@ export async function checkCommunityApi(): Promise<boolean> {
   }
 }
 
-export function registerCommunityUser(input: { handle: string; displayName: string; password: string; email?: string; botCheck?: BotCheckAnswer | null }) {
+export function registerCommunityUser(input: { handle: string; displayName: string; password: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }) {
   return request<CommunityUser>('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
       handle: input.handle, display_name: input.displayName, password: input.password,
       email: input.email || null,
+      // The hidden field, posted exactly as the form holds it: empty for every person, and
+      // something else only for whatever filled every input. The server decides what that means.
+      company_website: input.companyWebsite ?? '',
       // Omitted entirely when there is nothing to send: the server decides whether a check is
       // required, and an absent object is how a deployment with the gate off says "nothing asked".
       ...(input.botCheck ? { bot_check: input.botCheck } : {}),

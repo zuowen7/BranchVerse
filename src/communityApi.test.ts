@@ -42,6 +42,20 @@ describe('API boundary', () => {
     expect(checked.email).toBe('w@example.com')
   })
 
+  it('posts the hidden field as the form holds it, empty for every person', async () => {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+
+    await registerCommunityUser({ handle: 'writer', displayName: 'W', password: 'a-long-password' })
+    const untouched = JSON.parse(fetcher.mock.calls[0][1]?.body as string)
+    // Always present, and empty unless something filled every input it could find.
+    expect(untouched.company_website).toBe('')
+
+    await registerCommunityUser({ handle: 'writer', displayName: 'W', password: 'a-long-password', companyWebsite: 'https://spam.example.com' })
+    const filled = JSON.parse(fetcher.mock.calls[1][1]?.body as string)
+    expect(filled.company_website).toBe('https://spam.example.com')
+  })
+
   it('keeps the two verification calls on their own routes', async () => {
     const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
     vi.stubGlobal('fetch', fetcher)
