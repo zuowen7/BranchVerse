@@ -60,12 +60,9 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, sys, urllib.request; port = os.environ.get('PORT', '8000'); sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=2).status == 200 else 1)"]
 
-# --workers 1 is deliberate: SQLite serializes writers, so extra processes would trade
-# concurrency for "database is locked" errors. See docs/deployment.md.
-#
-# The port follows $PORT, which defaults to 8000 above rather than being hardcoded here.
-# Railway injects PORT and *uses its value for health checks*, so an image that always binds
-# 8000 regardless is probed on a port nothing is listening to: the application starts
-# perfectly, logs that it is running, and the deployment still fails its healthcheck with no
-# request ever reaching the app. Shell form is required for the variable to expand.
-CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+# The port follows $PORT, which defaults to 8000, and the listener is dual-stack. Both are
+# handled in `app/serve.py` rather than on this line, and the reasoning is there: a platform
+# health-checks the port it injects, and it may reach the service over IPv6 while its healthcheck
+# arrives over IPv4, so a listener that serves only one of the two fails half the time in a way
+# that looks like two unrelated bugs.
+CMD ["python", "-m", "app.serve"]

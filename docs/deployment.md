@@ -104,10 +104,10 @@ managed platform later costs nothing but a volume copy.
 CI builds the image and smoke-tests it on every push (`.github/workflows/build.yml`), so a
 Dockerfile that stopped building fails in CI rather than during your first deploy.
 
-### Two things that only break on a platform, never locally
+### Three things that only break on a platform, never locally
 
-Both of these cost a deploy each to discover, and neither can be reproduced with local Docker.
-They are recorded here so the next deployment does not pay for them again.
+All three cost a deploy each to discover, and none can be reproduced with local Docker. They are
+recorded here so the next deployment does not pay for them again.
 
 **1. Railway rejects a Dockerfile containing `VOLUME`.** It reports only
 `Dockerfile failed validation`, without naming the line, and the build step fails in about two
@@ -115,22 +115,26 @@ seconds. The instruction has been removed from the image, and it was never earni
 `docker-compose.yml` declares the named volume explicitly and a platform mounts its own, so what
 `VOLUME` actually did was create a silent anonymous volume on a bare `docker run`.
 
-**2. The container must listen on `$PORT`, because the platform uses that value to health-check
-it.** Railway injects a `PORT` variable, per [its healthcheck
-docs](https://docs.railway.com/deployments/healthchecks):
+**2. The listener must follow `$PORT` and accept both address families.** These are one entry
+because they present as the same confusing failure and were fixed in the same place.
+
+Railway injects a `PORT`, per [its healthcheck docs](https://docs.railway.com/deployments/healthchecks):
 
 > Railway will inject a `PORT` environment variable that your application should listen on. This
 > variable's value is also used when performing health checks on your deployments.
 
-An image that binds a fixed port regardless of `PORT` is therefore probed on a port nothing is
-listening to. The symptom is the confusing one this cost a deploy to learn: **the application
-starts perfectly and logs `Uvicorn running on http://0.0.0.0:8000`, the deployment fails its
-healthcheck, and not one request appears in the application log** — because the probe never
-reached it. Nothing is broken; the two sides are simply talking about different ports.
+And its edge reaches the service over IPv6 — the network log shows connections to
+`fd12:0:b:0:2000::f:8000`. So an image that binds a fixed port, or binds IPv4 only
+(`--host 0.0.0.0`), fails in a way that contradicts itself: **the platform's own healthcheck
+passes while the public domain answers 502**, and not one request reaches the application log.
+Each half alone looks like a different bug.
 
-The image now follows `$PORT` and defaults it to `8000`, so a plain `docker run`, the compose
-file and a platform all work without configuration. Custom `CMD`s that hardcode a port
-reintroduce exactly this failure.
+`app/serve.py` now builds the listening socket explicitly with `IPV6_V6ONLY` cleared. Binding
+`::` is *not* sufficient and was measured failing: inside a container `net.ipv6.bindv6only`
+defaults to `1`, so `::` accepts IPv6 and silently refuses IPv4 — trading a broken public domain
+for a broken healthcheck. Both families are asserted in `server/tests/test_serve.py` rather than
+assumed, because the behaviour depends on a sysctl that differs between a developer's machine and
+a container.
 
 **3. A volume mounts root-owned, so the non-root user cannot write to it.** The image runs as
 uid 10001 and mounts the database at `/app/data`. On a platform the mounted volume is owned by
