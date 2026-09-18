@@ -8,6 +8,8 @@
 >
 > Goal: 在不重写 Node provenance 的前提下，引入 Story Owner / Creator 子系统：普通注册用户可以在已有 Story 内续写，也可以从允许衍生的任意路线开启独立 Variant Story；Creator 则额外拥有“从零创建 Original Story”的资格。每个新 Story 都维护自己的 Canon，并永久保留 Story 级来源关系。
 >
+> Architecture audit note (2026-09-18): 本文按 [architecture audit](architecture-audit-2026-09-18.md) 与 [architecture evolution principles](architecture-evolution.md) 修正；实现时以修正后的 capability、ownership、remix rights、lifecycle/moderation 和 SQLite migration 约束为准。
+>
 > Product language: 当前阶段把一个顶层 **Story** 视为“故事世界 / 宇宙的最小单位”。暂时不新增 Universe 层；只有当一个世界观下确实需要多个相互独立作品时，才向上抽象 Universe。
 
 ---
@@ -401,74 +403,62 @@ Canon 写入能力不应是一个纯账号 capability。
 ~~~text
 user owns Story
 AND Story lifecycle permits writing
-AND
-(
-  Story is variant
-  OR user has Creator grant for an original Story
-)
+AND account is active/not suspended
+AND Story is not moderation-blocked
 ~~~
 
 也就是说，普通 Member 可以维护自己衍生出来的 Variant Canon。
 
 ---
 
-# 5. Story 生命周期：创建和发布必须分开
+# 5. Story 生命周期、可见性与治理状态必须分开
 
-当前 stories 没有 publication status。
+当前 stories 没有 publication status。Creator 刚创建 Story shell 时如果直接沿用 visibility=public，会出现空 Story 被公开发现的问题。
 
-这会导致：
+v0.11 引入三个正交概念：
 
 ~~~text
-Creator 刚创建 Story shell
-→ visibility = public
-→ root_node_id = null
-→ Library 可能看到一本空书
+status
+→ draft | published | archived
+
+visibility
+→ public | unlisted | private
+
+moderation_state
+→ active | hidden | redacted
 ~~~
 
-v0.11 应新增：
+其中 status 是作者生命周期，visibility 决定受众，moderation_state 是平台治理 gate。三者不能互相代替。
+
+stories 逻辑字段：
 
 ~~~text
-status = draft | published | archived
-~~~
-
-推荐 stories 增加：
-
-~~~text
-status TEXT NOT NULL
-branch_policy TEXT NOT NULL
-derivation_policy TEXT NOT NULL
-
-derivation_kind TEXT NOT NULL
-forked_from_story_id TEXT NULL
-forked_from_node_id TEXT NULL
-origin_story_id TEXT NOT NULL
-derivation_depth INTEGER NOT NULL
-~~~
-
-其中：
-
-~~~text
+status
 branch_policy
-→ 别人能否在当前 Story 内继续写
-
 derivation_policy
-→ 别人能否把当前 Story / 路线提升成独立 Variant Story
+moderation_state
+
+derivation_kind
+forked_from_story_id
+forked_from_node_id
+origin_story_id
+derivation_depth
 ~~~
 
 ## 5.1 draft
 
-- 只有 owner 可管理；
-- 不进入公共 Library；
-- Creator 可改标题、介绍、tags；
-- 可以写 Canon；
-- 可以预览。
+- 只有 owner 可管理/读取；
+- visibility 不会让 draft 对外公开；
+- 不进入 Library/Search/Lineage public discovery；
+- owner 可以写 Canon、预览、改 metadata；
+- 不接受其他用户 community route / Variant derivation。
 
 ## 5.2 published
 
-- 根据 visibility 决定 public / unlisted；
-- 可进入 Reader；
-- 社区按 branch_policy 续写；
-- 已经形成的 provenance 不因为上线状态改变。
+- public：可进入 Library/Search；
+- unlisted：不进入 discovery，但拥有直接链接且通过 access policy 的用户可读；
+- private：只有 owner 可读；
+- branch_policy / derivation_policy 只在 published 且 access policy 允许时生效。
 
 发布必须显式：
 
@@ -476,14 +466,40 @@ derivation_policy
 POST /api/v1/stories/{story_id}/publish
 ~~~
 
-不能再“创建 Story 时顺便上线”。
+不能“创建 Story 时顺便上线”。
 
 ## 5.3 archived
 
-- 不进入 Library；
-- 不接受新的社区续写；
+- 不进入 Library/Search；
+- 不接受新的 community route / Variant；
 - 不物理删除历史 node；
-- 已有社区 descendants 保留。
+- 已有 descendants / Variant provenance 保留；
+- public/unlisted 的历史 Story 可保留只读入口；private 仍只有 owner 可读。
+
+## 5.4 moderation_state
+
+第一版至少：
+
+~~~text
+active
+hidden
+redacted
+~~~
+
+- hidden：不进入正常 Reader/Search/Map/新创作入口，但保留 graph identity；
+- redacted：保留 node/story anchor 与 provenance，正文/简介按治理策略替换为不可用占位；
+- 平台治理不能靠物理删除中间 graph node。
+
+最终 access decision 统一由服务端 policy 决定：
+
+~~~text
+lifecycle
++ visibility
++ moderation
++ actor
++ ownership
++ Story policy
+~~~
 
 ---
 
@@ -502,11 +518,9 @@ Original 和 Variant 都走显式 publish，但权限来源不同。
 - narrative ancestry 合法；
 - visibility 合法。
 
-Original Story 额外要求：
+Original Story 发布不再次要求 active Creator grant。
 
-~~~text
-active Creator grant
-~~~
+CreatorGrant 只在“创建新的 Original Story shell”时检查。Story 一旦创建，后续 Canon/发布/归档管理权来自 owner_id；若账号被平台 suspend，则由独立 account/moderation policy 拒绝写入。
 
 Variant Story 额外要求：
 
@@ -617,6 +631,27 @@ licensed
 
 v0.11 只实现 open / closed。
 
+## 7.4 Community contribution 与 Variant 衍生授权
+
+Story owner 的 derivation_policy 不能单独代表 community author 的授权。
+
+如果允许从 community node 创建 Variant，发布 community route 时必须明确告诉作者：
+
+> 当前 Story 允许站内衍生。发布后，这条贡献可以在 BranchVerse 内被其他用户作为 Variant Story 的来源；系统会永久保留直接来源和作者署名。
+
+第一版规则：
+
+- derive API 同时检查 Story.derivation_policy 与 source content 是否 derivation-eligible；
+- source node 的直接 author 永久保留 attribution；
+- source ancestry 继续通过 provenance 可追溯；
+- derivation_policy 从 open 改为 closed 只阻止未来 Variant，不破坏已经创建的 Variant；
+- 站内 remix permission 不自动授予平台外商业改编权；
+- 站内 remix permission 不自动授予 AI model training 权。
+
+如果这套授权 UI/记录在首个 Variant slice 来不及实现，最保守降级是：
+
+> v0.11 先只允许从 Canon node 创建 Variant；community-node derivation 等授权语义落地后再打开。
+
 ---
 
 # 8. 数据库变更
@@ -655,30 +690,58 @@ CREATE TABLE creator_applications (
     reviewed_at TEXT,
     reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL
 );
+
+CREATE UNIQUE INDEX one_pending_creator_application_per_user
+ON creator_applications(user_id)
+WHERE status = 'pending';
 ~~~
 
 如果 v0.11 先邀请制，这张表可以延后。
 
 ## 8.3 stories 新字段
 
-建议新增：
+当前 Database migration 在 transaction 中运行且 foreign_keys=ON，因此 migration SQL 必须遵守 SQLite ALTER TABLE 限制。
+
+建议：
 
 ~~~sql
-ALTER TABLE stories ADD COLUMN status TEXT NOT NULL DEFAULT 'draft';
-ALTER TABLE stories ADD COLUMN branch_policy TEXT NOT NULL DEFAULT 'open';
-ALTER TABLE stories ADD COLUMN derivation_policy TEXT NOT NULL DEFAULT 'open';
+ALTER TABLE stories ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'
+  CHECK (status IN ('draft', 'published', 'archived'));
+ALTER TABLE stories ADD COLUMN branch_policy TEXT NOT NULL DEFAULT 'open'
+  CHECK (branch_policy IN ('open', 'closed'));
+ALTER TABLE stories ADD COLUMN derivation_policy TEXT NOT NULL DEFAULT 'open'
+  CHECK (derivation_policy IN ('open', 'closed'));
+ALTER TABLE stories ADD COLUMN moderation_state TEXT NOT NULL DEFAULT 'active'
+  CHECK (moderation_state IN ('active', 'hidden', 'redacted'));
 
-ALTER TABLE stories ADD COLUMN derivation_kind TEXT NOT NULL DEFAULT 'original';
+ALTER TABLE stories ADD COLUMN derivation_kind TEXT NOT NULL DEFAULT 'original'
+  CHECK (derivation_kind IN ('original', 'variant'));
 ALTER TABLE stories ADD COLUMN forked_from_story_id TEXT REFERENCES stories(id) ON DELETE RESTRICT;
 ALTER TABLE stories ADD COLUMN forked_from_node_id TEXT REFERENCES nodes(id) ON DELETE RESTRICT;
 ALTER TABLE stories ADD COLUMN origin_story_id TEXT REFERENCES stories(id) ON DELETE RESTRICT;
-ALTER TABLE stories ADD COLUMN derivation_depth INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE stories ADD COLUMN derivation_depth INTEGER NOT NULL DEFAULT 0
+  CHECK (derivation_depth >= 0);
 ~~~
 
-fresh Story 创建规则：
+`origin_story_id` 在 upgraded schema 中保持 storage-level nullable，是为了不为一个 NOT NULL 约束重建整张被 nodes 引用的 stories 表。应用层与 migration integrity test 要求所有正常 Story 最终都有 origin_story_id。
+
+migration backfill：
+
+~~~text
+所有现有 Story:
+  status = published
+  moderation_state = active
+  derivation_kind = original
+  origin_story_id = self.id
+  derivation_depth = 0
+~~~
+
+fresh Story：
 
 ~~~text
 Original:
+  id = server-generated immutable id
+  status = draft
   derivation_kind = original
   forked_from_story_id = null
   forked_from_node_id = null
@@ -686,6 +749,8 @@ Original:
   derivation_depth = 0
 
 Variant:
+  id = server-generated immutable id
+  status = draft
   derivation_kind = variant
   forked_from_story_id = source Story
   forked_from_node_id = source Node
@@ -693,18 +758,15 @@ Variant:
   derivation_depth = source.derivation_depth + 1
 ~~~
 
-现有在线 Story migration：
+Service 必须额外验证：
 
-~~~text
-status = published
-derivation_kind = original
-origin_story_id = self.id
-derivation_depth = 0
-~~~
+- source node belongs to source Story；
+- derivation fields 创建后不可普通 PATCH；
+- origin/depth 继承正确；
+- 不形成 Story derivation cycle；
+- source Story/content 当前允许 derive。
 
-Node ids / provenance 不变。
-
----
+Node ids / 现有 provenance 不变。
 
 # 9. 后端分层
 
@@ -896,20 +958,13 @@ derivation_depth = source.derivation_depth + 1
 ~~~text
 actor == story.owner_id
 AND story.status != archived
+AND account is active/not suspended
+AND story.moderation_state = active
 ~~~
 
-如果 Story 是 original：
+Original 与 Variant 在“维护既有 Story Canon”这件事上都不再次要求 CreatorGrant。
 
-~~~text
-actor 还必须拥有 active Creator grant
-~~~
-
-如果 Story 是 variant：
-
-~~~text
-owner 可以维护自己的 Canon
-不要求 Creator grant
-~~~
+CreatorGrant 只在创建新的 Original Story 时检查。
 
 这正是“Member 可以把一个分支发展成自己的新世界”的关键。
 
@@ -1401,8 +1456,10 @@ published 后 Creator 仍可新增 Canon node。
 - 已发布 Story 不自动删除；
 - 不再能从零创建新的 Original Story；
 - 已有 Story 保持可读；
-- 暂停新增 Canon；
-- 普通 community 能力按 Member 规则保留。
+- 仍可作为 owner 维护自己已经拥有的 Story Canon；
+- 普通 community / Variant 能力按 Member 规则保留。
+
+如果平台需要禁止某个 owner 继续写入，使用独立的 account suspension / moderation control，而不是 CreatorGrant。
 
 管理员以后可单独迁移 owner 或恢复 grant。
 
@@ -1639,9 +1696,9 @@ POST /stories
 
 ## Creator grant
 
-- Member 不能创建 Story；
-- Creator 可以；
-- revoked Creator 不能创建新 Story；
+- Member 不能从零创建 Original Story；
+- Creator 可以创建 Original Story；
+- revoked Creator 不能创建新的 Original Story；
 - grant 不影响普通阅读。
 
 ## Application
@@ -1663,6 +1720,8 @@ POST /stories
 - derivation_depth 正确 +1；
 - derivation_policy=closed 时拒绝；
 - source node 不可见时拒绝；
+- source content 不具备 derivation eligibility 时拒绝；
+- community-node derivation 必须满足站内 remix/attribution 规则，否则首版仅开放 Canon source；
 - 不复制 source Story 的全部 nodes；
 - Story lineage 可从多级 Variant 追溯到 Original。
 
@@ -1676,14 +1735,17 @@ POST /stories
 - 合法 draft 可 publish；
 - published public Story 进入 catalog；
 - archive 后退出 discovery；
-- archive 不删除 nodes。
+- archive 不删除 nodes；
+- status / visibility / moderation_state 组合遵循统一 access matrix；
+- hidden/redacted 不破坏 provenance anchor。
 
 ## Canon permission
 
-- owner Creator 可创建 canon；
+- Original owner 可维护自己既有 Story 的 canon；
+- Variant owner（即使只是 Member）可维护自己的 Variant canon；
 - 其他 Creator 不可写别人的 Canon；
-- Member 不可创建 canon；
-- revoked Creator 不可新增 canon。
+- 非 owner Member 不可写 Canon；
+- revoked Creator 仍可维护自己既有 Story，但不能再创建新的 Original。
 
 ## Community policy
 
@@ -1699,7 +1761,9 @@ POST /stories
 - upgraded 当前数据库把既有 stories 标为 published + original，并令 origin_story_id 指向自身；
 - node ids / provenance / users 不变；
 - migration backup 通过；
-- schema parity 测试继续绿色。
+- schema parity 测试继续绿色；
+- origin_story_id backfill 后无正常 Story 为 NULL；
+- source Story / source Node / origin / depth invariants 全量校验通过。
 
 ---
 
