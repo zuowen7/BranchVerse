@@ -6,6 +6,8 @@
 >
 > Goal: 在同一套 Story / Node / provenance 数据之上，为不同类型读者提供 **沉浸阅读、互动阅读、结构探索、世界系谱、搜索发现** 五种互相连通的消费能力，并让前端架构未来平滑演进到视觉小说、AI 互动视频和影游。
 >
+> Architecture audit note (2026-09-18): 本文已按 [architecture audit](architecture-audit-2026-09-18.md) 与 [architecture evolution principles](architecture-evolution.md) 修正。特别注意：当前持久化拓扑是 rooted tree，不存在 Route entity；中文搜索不能直接依赖默认 FTS5 tokenizer；正式路由需要 production SPA fallback。
+>
 > Non-goal: v0.12 不做复杂图编辑器、实时协作、推荐模型、向量数据库、Elasticsearch、AI 自动导演、视频生成、Universe 表。
 
 ---
@@ -107,10 +109,12 @@ Map / Lineage 是 explorer，不是 PlayerMode。Search 是 discovery，不是 P
 ~~~ts
 type PlaybackPolicy =
   | { kind: 'canon' }
-  | { kind: 'route'; routeId: string }
+  | { kind: 'path-to-node'; targetNodeId: string }
 ~~~
 
-未来才增加 recommended / ai_director / personalized。v0.12 不实现 AI 自动选路。
+当前服务端没有 first-class Route entity，所以 v0.12 不使用 routeId。当前 rooted tree 可以通过 targetNodeId 唯一恢复 root → target 的 ancestry path。
+
+未来真的引入命名 Route/Transition 后，再增加 route-based policy。recommended / ai_director / personalized 也继续后置。
 
 ---
 
@@ -136,6 +140,8 @@ type PlaybackPolicy =
 ~~~
 
 兼容现有深链接 /story/:storyId/:nodeId，暂时 redirect 到 /story/:storyId/read/:nodeId，不一次性破坏已分享 URL。
+
+**部署前置条件：** 当前 FastAPI `StaticFiles(html=True)` 不会自动把任意 `/story/... /search /studio/...` 路径回退到 `index.html`。Router slice 必须同时实现 production SPA fallback，并保证 `/api/*`、`/health`、docs/OpenAPI 和真实静态资源不会被 fallback 吞掉。CI 增加 direct-open + refresh + back/forward 集成测试。
 
 ---
 
@@ -219,51 +225,110 @@ type PlaybackPolicy =
 
 > “我喜欢故事，但不想不断被路线、作者、点赞和创作按钮打断。”
 
-## 5.1 UI
+## 5.1 核心不是“每个 Node 点继续”，而是连续阅读
+
+第一版沉浸模式默认把一条确定路径连续渲染成阅读流：
 
 ~~~text
-                         雨夜列车
+第三章 · 雨夜站台
 
-                         第三章
+正文……
+正文……
 
-                 雨越来越大。
+────────
 
-            她看见列车缓缓驶入站台……
+她最终登上了列车
 
-                         ↓
+正文……
+正文……
 
-                 她最终登上了列车。
+────────
 
-                         ↓
-
-                   [继续阅读]
+下一段……
 ~~~
 
-默认隐藏点赞、社区作者卡、route ranking、续写、Variant、Map、Lineage 和技术 provenance。顶部/底部控制在操作时出现，静止阅读时淡出。
+当 successor 唯一且已确定时：
 
-## 5.2 遇到分叉
+- 预取下一 Node；
+- 接近底部时追加；
+- 不显示 choice panel；
+- 不要求每个 Node 再点一次“继续”；
+- Node 边界只用轻量 section/chapter separator。
 
-### Canon Policy
+这样才真正满足“只想连续看故事”的用户。
 
-current node → 查找默认 canon child → 继续；无 child 则结局。
+## 5.2 UI chrome
 
-关键约束：如果现有数据允许多个 Canon child，仅靠 kind=canon 不足以定义“一条连续官方路线”。
+默认隐藏：
 
-实施前先审计数据。若存在多 Canon child，需要显式 default path，优先考虑 Node.default_next_node_id；不能偷偷按数据库顺序选。
+- 点赞；
+- 社区作者卡；
+- route ranking；
+- 续写；
+- Variant；
+- Map；
+- Lineage；
+- 技术 provenance。
 
-### Route Policy
+顶部/底部 controls 在用户主动操作时出现，静止阅读时弱化；不能依赖 hover，移动端和键盘都必须可达。
 
-用户从社区路线点“沉浸阅读这条路线”，Player 获得明确 route path 连续播放。
+## 5.3 Canon playback
 
-若路径走到新的未指定分叉点，第一版暂停并显示低干扰选择页；不要擅自替用户选择社区路线。
+当前 persisted topology 是 rooted tree。
 
-## 5.3 阅读节奏
+~~~text
+current node
+→ resolve canonical successor
+→ 唯一确定：继续 append
+→ 无 successor：结局
+→ 多个且没有 default：停止自动推进，进入低干扰选择
+~~~
 
-第一版不自动滚动/翻页。
+实施前先审计：
 
-支持点击、Space、方向键继续；移动端轻触；Esc 退出；当前进度持久化。
+- 是否存在一个 Canon node 多个 Canon child；
+- 是否已经有足够规则推导唯一 successor。
 
-视觉小说阶段再加入 Auto、Skip、Backlog、语音、文字速度。
+如果需要显式默认官方路线，第一版可以增加一个最小 default-successor 语义，但它必须集中在 NarrativeService/DTO，不允许多个组件各自“取第一个 child”。
+
+未来 Transition entity 出现后，default 应迁移为 edge/transition property。
+
+## 5.4 Community path playback
+
+当前没有 Route entity。
+
+用户在某个 community node 点：
+
+> 沉浸阅读到这里
+
+Player 使用该 `targetNodeId` 的唯一 ancestry path：
+
+~~~text
+root → ... → targetNode
+~~~
+
+连续呈现。
+
+到达 target 后，不擅自替用户选择新的 community child。若存在明确 canonical successor，可以按产品规则继续；否则停在自然断点，让用户主动选择。
+
+## 5.5 URL / browser history
+
+自动滚过一个新 Node 不应该每次都 `pushState`，否则浏览器 Back 会变成逐段倒退。
+
+建议：
+
+- 自动阅读进度：更新 local progress，必要时 replace 当前 URL/state；
+- 用户主动 choice / Map jump / Search jump：正常 push navigation；
+- Back/Forward 保持浏览器预期；
+- 分享时 URL 指向当前可恢复的 Story/Node。
+
+## 5.6 阅读节奏
+
+第一版不自动滚动，也不自动定时翻页。
+
+支持正常滚动、键盘导航、移动端触摸、Esc/返回退出沉浸、当前进度持久化。
+
+视觉小说阶段再加入 Auto、Skip、Backlog、语音和文字速度。
 
 ---
 
@@ -278,6 +343,8 @@ Story Map 回答：
 节点至少包含 id、title、kind、ending、author、depth、isCurrent、isVisited。边包含 from、to、label。
 
 ## 6.1 Reader 图谱交互
+
+默认使用 **layered / hierarchical directed layout**，因为故事具有明确方向；“像 Obsidian”指 pan/zoom/focus/探索能力，不代表第一版使用 force-directed spaghetti graph。
 
 支持 pan、zoom、fit view、center current、节点预览、跳转阅读、只看当前路径、Canon only、Community 显隐、ending 标记。
 
@@ -309,7 +376,7 @@ Original S0
 
 节点是 Story，不是 Node。
 
-交互：当前 Story 居中；向上追溯 Original；向下按需展开 descendants；点击 Variant 看来源剧情节点；打开 Story；查看 source node；允许时进入 Variant 创建流程。
+默认使用 lineage tree / DAG layout。交互：当前 Story 居中；向上追溯 Original；向下按需展开 descendants；点击 Variant 看来源剧情节点；打开 Story；查看 source node；允许时进入 Variant 创建流程。
 
 产品不叫 Fork Graph，使用“世界系谱 / 衍生自 / 平行版本 / 开启另一个世界”。
 
@@ -317,31 +384,91 @@ Original S0
 
 # 8. Search：全局发现 + Story 内检索
 
-v0.12 不需要 Elasticsearch。
+v0.12 不需要 Elasticsearch，但“SQLite FTS5”本身不是完整中文搜索方案。
 
 ## 8.1 Global Search
 
 /search?q=...
 
-搜索 Story title/subtitle/description/tags、public author handle/display_name、Node title/choice_label/body。
+搜索：
 
-结果分组：故事、路线/剧情节点、创作者、标签。
+- Story title/subtitle/description/tags；
+- **有公开可见作品的作者** handle/display_name；
+- Node title/choice_label/body。
 
-排序第一版：exact title/handle → prefix → FTS relevance → plays/hot 仅作 tie-breaker。不做个性化推荐。
+不要把所有注册账号变成可搜索用户目录。Author result 只返回 PublicAuthor，永不包含 email、verification/account state。
+
+结果分组：
+
+~~~text
+故事
+路线 / 剧情节点
+作者
+标签
+~~~
+
+排序第一版：exact title/handle → prefix → text relevance → plays/hot 仅作 tie-breaker。不做个性化推荐。
 
 ## 8.2 Story-scoped Search
 
-Reader / Map / Studio 中提供“在《雨夜列车》中搜索……”。
+Reader / Map / Studio 中提供：
+
+> 在《雨夜列车》中搜索……
 
 用于找桥段、人物、Canon node，并能从结果直接“在地图中定位”。
 
-## 8.3 SQLite FTS5
+## 8.3 中文搜索策略
 
-第一版使用 SQLite FTS5，建议 story_search_fts + node_search_fts。
+SQLite FTS5 默认 `unicode61` 会把连续 Unicode letters/numbers 视为一个 token。中文正文没有空格，不能假设它天然支持用户期望的“站台/列车”子串搜索。
 
-private draft、personal node、email、账号 secret、未发布 Story 不进入公开结果。
+实现 Slice 开始先做 capability test：
 
-FTS 是可重建派生数据，不是 source of truth。提供 scripts/rebuild_search_index.py。
+~~~text
+SQLite build 是否包含 FTS5？
+是否支持 trigram tokenizer？
+~~~
+
+推荐第一版：
+
+- title/handle exact/prefix：普通索引/LIKE；
+- 正文/描述：FTS5 trigram（若运行时支持）；
+- 2 个汉字查询：使用受限 LIKE fallback 或等价策略，因为 trigram full-text query 对 <3 Unicode 字符有边界；
+- query 长度和 result limit 有硬上限；
+- 用户输入不直接作为原始 FTS syntax 执行。
+
+真实中文 fixture 必测：
+
+~~~text
+“她站在空荡荡的站台上”
+站台 → 命中
+空荡 → 命中
+列车 → 不命中
+~~~
+
+如果部署 SQLite 不支持合适 tokenizer，先用小数据量的安全 LIKE fallback，也不要为了 v0.12 立刻部署独立搜索集群。
+
+## 8.4 索引同步
+
+FTS 是派生索引，不是 source of truth。
+
+无论使用 external-content FTS 还是 service-managed index，都必须定义：
+
+- Story/Node insert；
+- metadata/body update；
+- moderation hidden/redacted；
+- account anonymisation；
+- delete draft；
+- migration backfill；
+
+如何同步索引。
+
+提供：
+
+~~~bash
+python -m scripts.rebuild_search_index
+~~~
+
+并做 rebuild consistency test。
 
 ---
 
@@ -438,6 +565,8 @@ src/
 ~~~
 
 继续 composables，不为了“正规”引入大型全局状态库。
+
+当前 `StoryDataSource` 已经同时承担读、写、like、events；Search/Map/Studio 到来时不要继续把所有方法塞进一个 god interface。按 Slice 渐进拆成 `StoryReadPort / StoryWritePort / StoryExplorePort / SearchPort / InteractionPort`，不做一次性重写。
 
 图谱实现优先选成熟 Vue 图可视化库，不自己写 pan/zoom/layout。实施 Slice 开始时再按 Vue3、性能、自定义 node、lazy expansion、accessibility 和维护状态选型，不在规划阶段锁死依赖。
 
@@ -561,21 +690,24 @@ FTS 是可重建索引。核心 Story / Node 表仍是事实源。
 type ReadingProgress = {
   storyId: string
   nodeId: string
-  path: string[]
+  currentPath: string[]
+  visitedNodeIds: string[]
   mode: 'interactive' | 'immersive'
-  playbackPolicy: 'canon' | 'route'
-  routeId?: string
+  playbackPolicy: 'canon' | 'path-to-node'
+  targetNodeId?: string
   updatedAt: string
 }
 ~~~
 
-匿名继续 local-first。v0.12 不强制服务器同步阅读历史，避免提前增加隐私和账号复杂度。
+匿名继续 local-first。visitedNodeIds 用于 Map 的“已读”状态；currentPath 仍表示当前可回退路径。visited 集合去重并设置合理上限，避免长期无限增长。
+
+v0.12 不强制服务器同步阅读历史，避免提前增加隐私和账号复杂度。
 
 ---
 
 # 18. 埋点：区分阅读模式
 
-新增事件：
+新增 client-observed 事件：
 
 ~~~text
 reader_mode_enter
@@ -590,6 +722,10 @@ variant_cta_from_map
 ~~~
 
 属性只记录必要枚举/id，如 mode、search_scope、result_type。
+
+同时继续区分 server-authoritative facts，例如 `branch_publish / story_publish / variant_story_created`，这些不能由客户端 events endpoint 自报。
+
+当这些事件开始承担漏斗/实验依据时，增加 client-generated `event_id` + 唯一约束/幂等语义，避免网络重试重复计数。
 
 更保守的第一版不把完整搜索词写入长期 analytics；只记录 search_submit、query length、result count 等。
 
@@ -684,9 +820,17 @@ Mobile/accessibility：Player keyboard、graph list fallback、focus、reduced m
 
 不要同时开四条大功能线。
 
-## Slice 0 — 数据审计
+## Slice 0 — 数据与部署审计
 
-先回答：是否存在一个 Canon node 多个 Canon child；最大 Story node 数；最大 branch depth；当前 Story 数；Variant schema 是否落地。
+先回答：
+
+- 是否存在一个 Canon node 多个 Canon child；
+- 最大 Story node 数 / branch depth；
+- 当前 Story 数；
+- Variant schema 是否落地；
+- production SQLite 是否支持 FTS5 + trigram；
+- 当前 StaticFiles 对 `/story/... /search /studio/...` direct reload 的行为；
+- 正式 Vue Router 上线时 CORS 是否需要 PATCH。
 
 ## Slice 1 — Narrative Player shell
 
@@ -757,7 +901,7 @@ C. 喜欢研究路线 / 创作
 - [ ] 两种模式共享同一 Story/Node source of truth；
 - [ ] 沉浸模式不会不断展示点赞/社区/创作 UI；
 - [ ] Canon 连续播放不存在随机选路；
-- [ ] 可以沉浸阅读指定路线；
+- [ ] 可以连续沉浸阅读 Canon，并能连续阅读到指定 target node 的 ancestry path；
 - [ ] Story Map 展示当前 Story 的 Node Graph；
 - [ ] Map 可定位当前节点并跳转阅读；
 - [ ] 移动端有路线列表 fallback；
@@ -767,7 +911,9 @@ C. 喜欢研究路线 / 创作
 - [ ] Story-scoped Search 可定位作品内容；
 - [ ] Search 结果可跳 Reader / Map / Lineage；
 - [ ] private / draft / personal 不泄漏；
-- [ ] FTS 索引可重建；
+- [ ] 中文“站台/空荡”等真实查询通过；
+- [ ] FTS/搜索索引可重建；
+- [ ] direct deep-link refresh / browser back-forward 在生产部署通过；
 - [ ] 阅读模式和关键探索行为有 analytics；
 - [ ] 至少一名测试用户只用沉浸模式也能完整消费一个故事；
 - [ ] 至少一名测试用户通过 Map/Lineage 找到原本没看到的路线或 Variant。
