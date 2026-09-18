@@ -9,5 +9,8 @@ export default defineConfig({
       '/health': 'http://127.0.0.1:8000',
     },
   },
-  test: { environment: 'jsdom', include: ['src/**/*.test.ts'], restoreMocks: true },
+  // `css: true` so a test can read a stylesheet's real text. Without it Vitest stubs CSS
+  // imports and src/architecture.test.ts would inspect an empty string, passing a
+  // scoping guard over nothing. No test imports main.ts, so this costs almost nothing.
+  test: { environment: 'jsdom', include: ['src/**/*.test.ts'], restoreMocks: true, css: true },
 })
