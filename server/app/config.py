@@ -24,6 +24,13 @@ class Settings:
     publish_rate_limit_window_seconds: int
     trust_proxy: bool
     behind_cloudflare: bool
+    # Empty means bot verification is skipped, so local development and CI need no Cloudflare
+    # account. Unlike the mailer there is deliberately no startup refusal when it is missing on
+    # an HTTPS deployment: the shipped image sets COOKIE_SECURE=1, so refusing would make the
+    # image undeployable without extra configuration and would fail CI's container smoke test.
+    # The cost of forgetting it is an unprotected site, not a broken one; the deploy checklist
+    # carries it instead.
+    turnstile_secret: str
     docs_enabled: bool
 
 
@@ -103,6 +110,7 @@ def load_settings() -> Settings:
         publish_rate_limit_window_seconds=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_WINDOW_SECONDS", 300),
         trust_proxy=_env_flag("BRANCHVERSE_TRUST_PROXY", default=False),
         behind_cloudflare=_env_flag("BRANCHVERSE_BEHIND_CLOUDFLARE", default=False),
+        turnstile_secret=os.getenv("BRANCHVERSE_TURNSTILE_SECRET", "").strip(),
         docs_enabled=_env_flag("BRANCHVERSE_DOCS_ENABLED", default=True),
     )
     validate_settings(settings)

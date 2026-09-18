@@ -23,6 +23,10 @@ class UserOut(UserUpsert):
 
 class RegisterIn(UserUpsert):
     password: str = Field(min_length=8, max_length=128)
+    # The token the Turnstile widget produced. Optional at the schema level so local
+    # development and CI can register with no Cloudflare account; the router requires a
+    # verified token whenever BRANCHVERSE_TURNSTILE_SECRET is set.
+    turnstile_token: str | None = Field(default=None, max_length=4096)
 
     @field_validator("display_name", mode="before")
     @classmethod

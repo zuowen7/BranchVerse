@@ -1,0 +1,148 @@
+"""Turnstile verification, at the boundary where the decision is actually made.
+
+Written before the module exists: the widget proves nothing on its own, and the only thing
+that turns a token into a decision is this call. See docs/proposals/email-verification.md for
+why a failure to reach Cloudflare must refuse rather than allow.
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app.turnstile import TurnstileOutcome, verify_turnstile
+
+SECRET = "test-secret"
+
+
+class FakeResponse:
+    def __init__(self, status_code: int = 200, payload: object = None, raises: bool = False) -> None:
+        self.status_code = status_code
+        self._payload = payload
+        self._raises = raises
+
+    def json(self) -> object:
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class FakePost:
+    """Records the request and returns whatever the test told it to."""
+
+    def __init__(self, response: FakeResponse | Exception) -> None:
+        self.response = response
+        self.calls: list[dict] = []
+
+    def __call__(self, url: str, *, data: dict, timeout: float) -> FakeResponse:
+        self.calls.append({"url": url, "data": data, "timeout": timeout})
+        if isinstance(self.response, Exception):
+            raise self.response
+        return self.response
+
+
+def verify(response: FakeResponse | Exception, **kwargs) -> tuple[TurnstileOutcome, FakePost]:
+    post = FakePost(response)
+    return verify_turnstile("a-token", secret=SECRET, post=post, **kwargs), post
+
+
+def test_a_successful_answer_verifies():
+    outcome, _ = verify(FakeResponse(payload={"success": True}))
+
+    assert outcome is TurnstileOutcome.VERIFIED
+
+
+def test_the_secret_and_the_token_are_what_get_sent():
+    _, post = verify(FakeResponse(payload={"success": True}))
+
+    assert post.calls[0]["data"]["secret"] == SECRET
+    assert post.calls[0]["data"]["response"] == "a-token"
+    assert post.calls[0]["url"].startswith("https://challenges.cloudflare.com/turnstile/")
+
+
+def test_the_visitor_address_is_forwarded_when_known():
+    _, post = verify(FakeResponse(payload={"success": True}), remote_ip="203.0.113.7")
+
+    assert post.calls[0]["data"]["remoteip"] == "203.0.113.7"
+
+
+def test_an_address_is_not_invented_when_unknown():
+    _, post = verify(FakeResponse(payload={"success": True}))
+
+    assert "remoteip" not in post.calls[0]["data"]
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        ["invalid-input-response"],
+        ["invalid-input-secret"],
+        ["bad-request"],
+        ["missing-input-response"],
+    ],
+)
+def test_a_refusal_is_reported_as_rejected(codes):
+    outcome, _ = verify(FakeResponse(payload={"success": False, "error-codes": codes}))
+
+    assert outcome is TurnstileOutcome.REJECTED
+
+
+def test_an_already_used_token_is_distinguishable_from_a_wrong_one():
+    """A double-submit is a retry, not an attack, and the two need different copy."""
+    outcome, _ = verify(FakeResponse(payload={"success": False, "error-codes": ["timeout-or-duplicate"]}))
+
+    assert outcome is TurnstileOutcome.DUPLICATE
+
+
+def test_cloudflares_own_failure_is_not_treated_as_a_refusal():
+    """`internal-error` says nothing about the visitor, so it must not read as 'you are a bot'."""
+    outcome, _ = verify(FakeResponse(payload={"success": False, "error-codes": ["internal-error"]}))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+def test_an_unknown_error_code_is_a_refusal():
+    outcome, _ = verify(FakeResponse(payload={"success": False, "error-codes": ["something-new"]}))
+
+    assert outcome is TurnstileOutcome.REJECTED
+
+
+def test_a_network_failure_fails_closed():
+    outcome, _ = verify(httpx.ConnectError("no route to host"))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+def test_a_timeout_fails_closed():
+    outcome, _ = verify(httpx.TimeoutException("too slow"))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503])
+def test_a_non_200_answer_fails_closed(status):
+    outcome, _ = verify(FakeResponse(status_code=status, payload={"success": True}))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+def test_a_body_that_is_not_json_fails_closed():
+    outcome, _ = verify(FakeResponse(payload=ValueError("not json")))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+@pytest.mark.parametrize("payload", [None, [], "success", {"unexpected": True}, {"success": "yes"}])
+def test_a_body_that_is_not_the_expected_shape_fails_closed(payload):
+    outcome, _ = verify(FakeResponse(payload=payload))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+def test_a_missing_token_is_refused_before_any_request_is_made():
+    """An empty submission is a malformed client, not a Cloudflare problem."""
+    post = FakePost(FakeResponse(payload={"success": True}))
+
+    assert verify_turnstile(None, secret=SECRET, post=post) is TurnstileOutcome.REJECTED
+    assert verify_turnstile("", secret=SECRET, post=post) is TurnstileOutcome.REJECTED
+    assert post.calls == []

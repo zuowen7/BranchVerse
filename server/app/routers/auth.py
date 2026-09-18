@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, Request, Response, status
 
 from ..client_ip import resolve_client_ip
-from ..errors import TooManyRequests
+from ..errors import InvalidOperation, TooManyRequests, Unavailable
 from ..schemas import LoginIn, RegisterIn, UserOut
 from ..services.auth import SESSION_DAYS
+from ..turnstile import TurnstileOutcome
 from .dependencies import current_user
 
 router = APIRouter(prefix="/api/v1/auth", tags=["accounts"])
@@ -27,6 +28,34 @@ def _enforce_rate_limit(request: Request, action: str) -> None:
         )
 
 
+def _enforce_not_a_bot(request: Request, token: str | None) -> None:
+    """Refuse a registration that cannot be shown to come from a person.
+
+    Skipped when no secret is configured, so local development and CI need no Cloudflare
+    account. Each outcome gets its own code because the three cases need different copy: a
+    spent token is a retry, an unreachable verifier is our fault, and a refusal is the
+    visitor's. See docs/proposals/email-verification.md.
+    """
+    settings = request.app.state.settings
+    if not settings.turnstile_secret:
+        return
+
+    client = resolve_client_ip(
+        request, trust_proxy=settings.trust_proxy, behind_cloudflare=settings.behind_cloudflare
+    )
+    outcome = request.app.state.verify_turnstile(token, secret=settings.turnstile_secret, remote_ip=client)
+
+    if outcome is TurnstileOutcome.VERIFIED:
+        return
+    if outcome is TurnstileOutcome.UNAVAILABLE:
+        # Fail closed. Allowing this through would turn a Cloudflare outage into silently
+        # disabled bot protection, precisely when someone might be exploiting it.
+        raise Unavailable("the bot check could not be completed, try again shortly", code="BOT_CHECK_UNAVAILABLE")
+    if outcome is TurnstileOutcome.DUPLICATE:
+        raise InvalidOperation("the bot check expired, please try again", code="BOT_CHECK_EXPIRED")
+    raise InvalidOperation("the bot check failed", code="BOT_CHECK_FAILED")
+
+
 def set_session_cookie(request: Request, response: Response, token: str) -> None:
     response.set_cookie(
         "branchverse_session", token, max_age=SESSION_DAYS * 24 * 60 * 60,
@@ -37,6 +66,7 @@ def set_session_cookie(request: Request, response: Response, token: str) -> None
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterIn, request: Request, response: Response) -> dict:
     _enforce_rate_limit(request, "register")
+    _enforce_not_a_bot(request, payload.turnstile_token)
     user, token = request.app.state.auth.register(payload)
     set_session_cookie(request, response, token)
     return user

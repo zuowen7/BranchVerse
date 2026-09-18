@@ -22,6 +22,7 @@ from .services.backups import backup_loop
 from .services.interactions import InteractionService
 from .services.rate_limit import RateLimitPolicy, SlidingWindowLimiter
 from .services.stories import StoryService
+from .turnstile import verify_turnstile
 from .version import __version__
 
 
@@ -80,6 +81,9 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     )
     app.state.repository = repository
     app.state.settings = settings
+    # Injected rather than imported by the router, so a test can decide the outcome without a
+    # network, the same way the rate limiter takes an injected clock.
+    app.state.verify_turnstile = verify_turnstile
     app.state.auth = AuthService(repository, settings.session_secret)
     app.state.stories = StoryService(repository)
     app.state.interactions = InteractionService(repository, app.state.stories)
@@ -109,9 +113,12 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     @app.exception_handler(BusinessError)
     async def business_error(request: Request, exc: BusinessError) -> JSONResponse:
         # `headers` carries `Retry-After` for throttled requests.
+        content: dict[str, object] = {"detail": str(exc)}
+        if exc.code:
+            content["code"] = exc.code
         return JSONResponse(
             status_code=exc.status_code,
-            content={"detail": str(exc)},
+            content=content,
             headers=exc.headers or None,
         )
 
