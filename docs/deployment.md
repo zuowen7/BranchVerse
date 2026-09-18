@@ -220,8 +220,11 @@ v0.6 is a community preview, not a production identity platform. Decide explicit
 
 - **Open registration.** Anyone can create an account and publish. There is no email
   verification, password recovery, moderation or role system yet.
-- **Node creation is not throttled.** Only `register` and `login` are. A logged-in account
-  can still publish in a loop.
+- **Publishing is throttled per account, not per address.** Route and story creation share one
+  budget (default 20 per 5 minutes), keyed by account id, so neither endpoint can be used to
+  dodge the other and a shared NAT is not punished. What this does *not* stop: someone
+  registering many accounts to multiply their budget, which is bounded only by the registration
+  throttle and whatever the edge provider does.
 - **Backups are scheduled but local.** The service copies the database every 6 hours and
   keeps the newest 8, using SQLite's online backup API so a live write cannot tear the copy.
   A restore is proven in `server/tests/test_backups.py`. What is *not* solved: the copies sit

@@ -89,6 +89,15 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
             window_seconds=settings.auth_rate_limit_window_seconds,
         )
     )
+    # Keyed by account, not address: the gap was a signed-in account publishing in a loop, and
+    # an address key would punish everyone behind one NAT. The two write endpoints share this
+    # budget so neither can be used to dodge the other.
+    app.state.publish_limiter = SlidingWindowLimiter(
+        RateLimitPolicy(
+            limit=settings.publish_rate_limit_attempts,
+            window_seconds=settings.publish_rate_limit_window_seconds,
+        )
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),

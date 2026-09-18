@@ -20,8 +20,24 @@ class Settings:
     cookie_secure: bool
     auth_rate_limit_attempts: int
     auth_rate_limit_window_seconds: int
+    publish_rate_limit_attempts: int
+    publish_rate_limit_window_seconds: int
     trust_proxy: bool
     docs_enabled: bool
+
+
+def _check_throttle(attempts_var: str, window_var: str, attempts: int, window_seconds: int) -> None:
+    """Both throttles share one rule, so a new one cannot arrive half-validated."""
+    if attempts < 0:
+        raise ConfigurationError(
+            f"{attempts_var} must be 0 (throttling disabled) or a positive number of attempts, "
+            f"got {attempts}."
+        )
+    if attempts > 0 and window_seconds < 1:
+        raise ConfigurationError(
+            f"{window_var} must be at least 1 while throttling is enabled, "
+            f"got {window_seconds}."
+        )
 
 
 def validate_settings(settings: Settings) -> None:
@@ -49,16 +65,18 @@ def validate_settings(settings: Settings) -> None:
             "enabled. A wildcard with credentials lets any site issue authenticated requests. "
             "List the exact origins instead."
         )
-    if settings.auth_rate_limit_attempts < 0:
-        raise ConfigurationError(
-            "BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS must be 0 (throttling disabled) or a "
-            f"positive number of attempts, got {settings.auth_rate_limit_attempts}."
-        )
-    if settings.auth_rate_limit_attempts > 0 and settings.auth_rate_limit_window_seconds < 1:
-        raise ConfigurationError(
-            "BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS must be at least 1 while throttling is "
-            f"enabled, got {settings.auth_rate_limit_window_seconds}."
-        )
+    _check_throttle(
+        "BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS",
+        "BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS",
+        settings.auth_rate_limit_attempts,
+        settings.auth_rate_limit_window_seconds,
+    )
+    _check_throttle(
+        "BRANCHVERSE_PUBLISH_RATE_LIMIT_ATTEMPTS",
+        "BRANCHVERSE_PUBLISH_RATE_LIMIT_WINDOW_SECONDS",
+        settings.publish_rate_limit_attempts,
+        settings.publish_rate_limit_window_seconds,
+    )
 
 
 def load_settings() -> Settings:
@@ -72,6 +90,9 @@ def load_settings() -> Settings:
         cookie_secure=_env_flag("BRANCHVERSE_COOKIE_SECURE", default=False),
         auth_rate_limit_attempts=_env_int("BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS", 10),
         auth_rate_limit_window_seconds=_env_int("BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS", 60),
+        # Generous for a person writing (4 a minute sustained), immediate for a loop.
+        publish_rate_limit_attempts=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_ATTEMPTS", 20),
+        publish_rate_limit_window_seconds=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_WINDOW_SECONDS", 300),
         trust_proxy=_env_flag("BRANCHVERSE_TRUST_PROXY", default=False),
         docs_enabled=_env_flag("BRANCHVERSE_DOCS_ENABLED", default=True),
     )

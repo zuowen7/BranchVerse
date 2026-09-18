@@ -1,9 +1,26 @@
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 
+from ..errors import TooManyRequests
 from ..schemas import LineageOut, NodeCreate, NodeOut, RankingMode, StoryCreate, StoryOut
 from .dependencies import current_user, optional_user, viewer_id
 
 router = APIRouter(prefix="/api/v1", tags=["stories"])
+
+
+def _enforce_publish_budget(request: Request, user: dict) -> None:
+    """Spend one unit of this account's publishing budget, or refuse.
+
+    Runs before any write, so a refused request never reaches the database. Keyed by account
+    rather than address on purpose: the gap was a signed-in account publishing in a loop, and
+    an address key would punish everyone behind one NAT. Both write endpoints spend the same
+    budget, so neither can be used to dodge the other.
+    """
+    decision = request.app.state.publish_limiter.check(user["id"])
+    if not decision.allowed:
+        raise TooManyRequests(
+            "too many routes published, try again later",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
 
 
 @router.get("/stories", response_model=list[StoryOut])
@@ -13,6 +30,7 @@ def list_stories(request: Request, user: dict | None = Depends(optional_user)) -
 
 @router.post("/stories", response_model=StoryOut, status_code=status.HTTP_201_CREATED)
 def create_story(payload: StoryCreate, request: Request, user: dict = Depends(current_user)) -> dict:
+    _enforce_publish_budget(request, user)
     return request.app.state.stories.create_story(payload, user["id"])
 
 
@@ -28,6 +46,7 @@ def list_nodes(story_id: str, request: Request, parent_id: str | None = Query(de
 
 @router.post("/stories/{story_id}/nodes", response_model=NodeOut, status_code=status.HTTP_201_CREATED)
 def create_node(story_id: str, payload: NodeCreate, request: Request, idempotency_key: str | None = Header(default=None), user: dict = Depends(current_user)) -> dict:
+    _enforce_publish_budget(request, user)
     return request.app.state.stories.create_node(story_id, payload, user["id"], idempotency_key)
 
 

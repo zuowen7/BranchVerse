@@ -199,3 +199,8 @@ adding structured logging and metrics is tracked in `docs/deployment.md` as a la
 - Distributed sources are not mitigated. Referenced IPs from many machines each get a
   full budget. A real defense needs a WAF or a shared, reputation-aware limiter.
 - No account lockout. A single targeted account can still be probed from many addresses.
+- The publishing budget is keyed by account, so registering more accounts multiplies it.
+  Registration is itself throttled per address, which bounds that at the cost of nothing more
+  than patience. Only a reputation-aware limiter or a WAF closes it properly.
+- The publishing budget shares the auth limiter's process-local weakness: it resets on restart
+  and would need shared storage before a multi-instance deployment.
