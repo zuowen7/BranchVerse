@@ -816,7 +816,7 @@ def capabilities_for(user, settings) -> dict:
   "can_like": true,
   "can_publish_route": true,
   "can_derive_story": true,
-    "can_create_original_story": false
+  "can_create_original_story": false
 }
 ~~~
 
