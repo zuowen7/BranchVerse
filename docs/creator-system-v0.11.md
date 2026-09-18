@@ -608,6 +608,8 @@ v0.11 不允许从 unlisted/private Story 创建公开 Variant。最简单的首
 
 以后若确实需要私有世界之间的派生，再单独设计 visibility inheritance/ceiling。
 
+已经发布的 Variant 不会因为 source Story 后来 archived/hidden/改成 private 而被级联删除。此时公开 lineage 只保留必要的 provenance anchor，并把不可再公开的 source metadata/content 渲染为“来源内容不可用”，避免把 visibility 变化变成对下游作品的破坏性操作。
+
 例如：
 
 ~~~text
