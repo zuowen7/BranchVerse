@@ -6,7 +6,13 @@ import { createQueuedPublication, type Outbox } from '../domain/outbox'
 import type { StoryDataSource } from '../domain/dataSource'
 import type { CreatorProfile, StoryMeta, StoryNode } from '../types'
 
-const account: CreatorProfile = { id: 'reader', handle: 'reader', displayName: 'Reader', bio: '', joinedAt: '' }
+const account: CreatorProfile = {
+  id: 'reader', handle: 'reader', displayName: 'Reader', bio: '', joinedAt: '',
+  // What the server sends for an active member. The fixture carries it because the composable
+  // takes permissions from here and nowhere else - a fake without them is a client nobody runs.
+  accountState: 'active',
+  capabilities: { can_like: true, can_publish_route: true, can_derive_story: true, can_create_original_story: false },
+}
 const story: StoryMeta = { id: 'world', rootId: 'root', title: 'World', subtitle: '', description: '', tags: [] }
 const root: StoryNode = { id: 'root', storyId: 'world', parentId: null, title: 'Root', choiceLabel: '', body: 'Body', author: 'Owner', kind: 'canon', likes: 2, createdAt: '', viewerHasLiked: false }
 const child: StoryNode = { ...root, id: 'child', parentId: 'root', title: 'Child' }
@@ -91,16 +97,28 @@ describe('community reader and auth continuation', () => {
     expect(app.current.value?.viewerHasLiked).toBe(true)
   })
 
-  it.each(['like', 'compose'] as const)('canceling login clears pending %s so a later login does nothing', async (action) => {
+  it('canceling login clears the pending action so a later login does nothing', async () => {
     const { app, source } = await reading()
-    if (action === 'like') await app.toggleLike(child)
-    else app.openComposer()
+    await app.toggleLike(child)
     app.cancelLogin()
     expect(app.pendingAction.value).toBeNull()
     app.requestLogin()
     await app.submitAuth()
     expect(source.like).not.toHaveBeenCalled()
-    expect(app.composerOpen.value).toBe(false)
+  })
+
+  it('lets a guest write a draft, and asks for an account only at publish', async () => {
+    const { app, source } = await reading()
+    app.openComposer()
+    fillDraft(app)
+
+    await app.publishBranch()
+
+    expect(app.user.value).toBeNull()
+    expect(app.composerOpen.value).toBe(true)
+    expect(app.pendingAction.value).toEqual({ type: 'publish' })
+    expect(app.authOpen.value).toBe(true)
+    expect(source.publish).not.toHaveBeenCalled()
   })
 
   it('signs in with whatever the reader typed, and leaves the choice of credential to the server', async () => {
@@ -141,7 +159,7 @@ describe('community reader and auth continuation', () => {
   it('registers and opens the requested composer at the same reading position', async () => {
     const { app, auth } = await reading()
     app.openComposer()
-    app.authMode.value = 'register'
+    app.authView.value = 'register'
     await app.submitAuth()
     expect(auth.register).toHaveBeenCalledTimes(1)
     expect(app.composerOpen.value).toBe(true)
@@ -349,7 +367,11 @@ describe('publication outbox', () => {
 })
 
 describe('email confirmation', () => {
-  const unconfirmed: CreatorProfile = { ...account, email: 'reader@example.com', emailVerified: false }
+  const unconfirmed: CreatorProfile = {
+    ...account, email: 'reader@example.com', emailVerified: false,
+    accountState: 'verification-pending',
+    capabilities: { can_like: true, can_publish_route: false, can_derive_story: false, can_create_original_story: false },
+  }
 
   function registered(profile: CreatorProfile = unconfirmed) {
     const test = setup()
@@ -361,13 +383,121 @@ describe('email confirmation', () => {
   it('carries the address through registration', async () => {
     const { app, auth } = registered()
     app.requestLogin()
-    app.authMode.value = 'register'
+    app.authView.value = 'register'
     Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password', email: '  reader@example.com  ' })
 
     await app.submitAuth()
 
     expect(auth.register).toHaveBeenCalledWith(expect.objectContaining({ email: 'reader@example.com' }))
     expect(app.user.value?.emailVerified).toBe(false)
+  })
+
+  it('stops at "check your inbox" instead of promising something the server will refuse', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue(unconfirmed)
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+
+    await test.app.submitAuth()
+
+    expect(test.app.authView.value).toBe('verify-email')
+    expect(test.app.authOpen.value).toBe(true)
+    // The draft, the composer and the request all survive being told to wait.
+    expect(test.app.composerOpen.value).toBe(true)
+    expect(test.app.draft.body).toBe('A new ending')
+    expect(test.app.pendingAction.value).toEqual({ type: 'publish' })
+    expect(test.source.publish).not.toHaveBeenCalled()
+  })
+
+  it('publishes the held route once the reader says the link is done and the server agrees', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue(unconfirmed)
+    test.auth.me.mockResolvedValue(account)
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+    await test.app.submitAuth()
+    expect(test.source.publish).not.toHaveBeenCalled()
+
+    await test.app.confirmEmailDone()
+
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+    expect(test.app.pendingAction.value).toBeNull()
+    expect(test.app.authOpen.value).toBe(false)
+    // Published, so the composer closes and the reader is taken to what they wrote.
+    expect(test.app.composerOpen.value).toBe(false)
+  })
+
+  it('lets an unconfirmed account like straight away, because liking is not publishing', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue(unconfirmed)
+    await test.app.toggleLike(child)
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+
+    await test.app.submitAuth()
+
+    expect(test.source.like).toHaveBeenCalledWith('world', 'child', true)
+    expect(test.app.authOpen.value).toBe(false)
+    expect(test.app.pendingAction.value).toBeNull()
+  })
+
+  it('says plainly when the address is still unconfirmed rather than pretending to have checked', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue(unconfirmed)
+    test.auth.me.mockResolvedValue(unconfirmed)
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+    await test.app.submitAuth()
+
+    await test.app.confirmEmailDone()
+
+    expect(test.app.authView.value).toBe('verify-email')
+    expect(test.app.message.value).toContain('还没看到确认')
+    expect(test.source.publish).not.toHaveBeenCalled()
+  })
+
+  it('holds nothing back on a deployment that never asked for a confirmation', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue(account)
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+
+    await test.app.submitAuth()
+
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+    expect(test.app.authOpen.value).toBe(false)
+    expect(test.app.authView.value).toBe('login')
+  })
+
+  it('abandons the held action when the modal is closed, and keeps the draft', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue(unconfirmed)
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+    await test.app.submitAuth()
+
+    test.app.cancelLogin()
+
+    expect(test.app.pendingAction.value).toBeNull()
+    expect(test.app.authOpen.value).toBe(false)
+    // Closing the modal is "not now", not "throw away what I wrote".
+    expect(test.app.composerOpen.value).toBe(true)
+    expect(test.app.draft.body).toBe('A new ending')
   })
 
   it('sends the bot answer with the registration when a widget is configured', async () => {
@@ -380,7 +510,7 @@ describe('email confirmation', () => {
       botCheck: vendor as unknown as Dependencies['botCheck'],
     })
     app.requestLogin()
-    app.authMode.value = 'register'
+    app.authView.value = 'register'
     Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password', email: 'reader@example.com' })
 
     await app.submitAuth()
@@ -405,7 +535,7 @@ describe('email confirmation', () => {
       botCheck: vendor as unknown as Dependencies['botCheck'],
     })
     app.requestLogin()
-    app.authMode.value = 'register'
+    app.authView.value = 'register'
     Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password' })
 
     await app.submitAuth()
@@ -428,7 +558,7 @@ describe('email confirmation', () => {
       botCheck: vendor as unknown as Dependencies['botCheck'],
     })
     app.requestLogin()
-    app.authMode.value = 'register'
+    app.authView.value = 'register'
     Object.assign(app.authDraft, { handle: 'reader', displayName: 'Reader', password: 'a-long-password' })
 
     await app.submitAuth()

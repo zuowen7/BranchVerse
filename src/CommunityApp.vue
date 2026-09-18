@@ -12,19 +12,22 @@ import './community.css'
 const RETRY_TICK_MS = 30_000
 
 const {
-  user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
-  botCheck, verifyNotice, resendState,
+  user, capabilities, online, busy, navigating, publishing, liking, authBusy, authOpen, authView, authError, authDraft,
+  botCheck, verifyNotice, resendState, pendingAction,
   message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
   draft, path, queued, heldBack, flushing,
   bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
-  requestLogin, cancelLogin, submitAuth, logout, resendVerification,
+  requestLogin, cancelLogin, submitAuth, confirmEmailDone, logout, resendVerification,
   flushOutbox, refreshConnectivity, retryQueued, discardQueued,
 } = useCommunity()
 
-/* An account can read everything while its address is unconfirmed, so this only ever gates
-   publishing. `email` is absent on accounts that predate email registration. */
+/* An account can read everything while its address is unconfirmed, so this only ever gates the
+   copy about publishing. Asked of the capability rather than of `emailVerified`, because on a
+   deployment that does not require confirmation those two disagree: the address is unconfirmed
+   and publishing works, and telling the reader otherwise would be a promise the server does not
+   keep. `email` is absent on accounts that predate email registration. */
 const accountEmail = computed(() => user.value?.email ?? '')
-const needsVerification = computed(() => Boolean(accountEmail.value) && user.value?.emailVerified === false)
+const needsVerification = computed(() => Boolean(accountEmail.value) && !capabilities.value.can_publish_route)
 
 /* Pulled out of the bot-check object so the template reads them as plain values: refs nested
    inside a plain object are not unwrapped the way refs returned at the top level are. */
@@ -276,57 +279,83 @@ onUnmounted(() => {
       <form class="community-composer auth-form" role="dialog" aria-modal="true" aria-label="社区账号" @submit.prevent="submitAuth">
         <button class="close" type="button" :disabled="authBusy || botCheckPending" @click="cancelLogin">×</button>
         <small>COMMUNITY ACCOUNT</small>
-        <h2>{{ authMode === 'login' ? '登录社区' : '创建社区账号' }}</h2>
-        <p>账号密码只用于确认你的作者身份。</p>
-        <!-- One credential, two names. Signing in takes whichever the reader remembers, so the
-             field says so and accepts an address as well as a handle. Registration is where a
-             handle is created, so there the field is only the handle. -->
-        <label v-if="authMode === 'login'">
-          邮箱或用户名
-          <input v-model="authDraft.identifier" minlength="2" maxlength="254" required autocomplete="username" placeholder="you@example.com 或 用户名" />
-          <small class="field-note">注册时填的邮箱或用户名，任选一个。</small>
-        </label>
-        <label v-else>
-          用户名
-          <input v-model="authDraft.handle" minlength="2" maxlength="32" required autocomplete="username" />
-          <!-- Stated up front rather than revealed by a rejection, and it says what the name is
-               used for: it is the login name *and* the name shown as @handle, so there is no
-               second name field to fill in. -->
-          <small class="field-note">中文、英文字母、数字，以及 _ . - ；登录用它，显示也是它。</small>
-        </label>
-        <!-- Optional to the schema and required by whichever deployment asks for a confirmed
-             address. The server decides, and answers REGISTER_EMAIL_REQUIRED if it must. -->
-        <label v-if="authMode === 'register'">
-          邮箱
-          <input v-model="authDraft.email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" />
-          <small class="field-note">用于确认身份；确认前可以阅读，确认后才能发布路线。</small>
-        </label>
-        <label>密码<input v-model="authDraft.password" type="password" minlength="8" maxlength="128" required /></label>
-        <!-- The hidden field. Off-screen rather than display:none, because scripts that fill
-             every input sometimes skip what a browser would not render. A person never sees it,
-             never tabs into it, and posts it empty; the server refuses a registration that
-             fills it. The name must match RegisterIn.company_website on the server. -->
-        <div class="form-decoy" aria-hidden="true">
-          <label>
-            公司网站
-            <input
-              v-model="authDraft.companyWebsite"
-              type="text"
-              :name="HONEYPOT_FIELD"
-              tabindex="-1"
-              autocomplete="off"
-              maxlength="200"
-            />
+        <!-- Registering no longer ends at "signed in": the account exists and the session is
+             real, but nothing is confirmed, so the server will still refuse to publish. This third
+             state is the one the reader has to be told about - congratulating them and then
+             refusing the thing they were doing is the loop this view removes. -->
+        <template v-if="authView === 'verify-email'">
+          <h2>检查你的邮箱</h2>
+          <p>我们已向 {{ accountEmail }} 发送确认链接，点开链接即完成注册。</p>
+          <p v-if="pendingAction?.type === 'publish'">确认后会继续发布你刚才写的路线，草稿一直留着。</p>
+          <p v-else-if="pendingAction">确认后会继续你刚才的操作。</p>
+          <p v-else>确认前可以正常阅读和点赞。</p>
+        </template>
+        <template v-else>
+          <h2>{{ authView === 'login' ? '登录社区' : '创建社区账号' }}</h2>
+          <p>账号密码只用于确认你的作者身份。</p>
+          <!-- One credential, two names. Signing in takes whichever the reader remembers, so the
+               field says so and accepts an address as well as a handle. Registration is where a
+               handle is created, so there the field is only the handle. -->
+          <label v-if="authView === 'login'">
+            邮箱或用户名
+            <input v-model="authDraft.identifier" minlength="2" maxlength="254" required autocomplete="username" placeholder="you@example.com 或 用户名" />
+            <small class="field-note">注册时填的邮箱或用户名，任选一个。</small>
           </label>
-        </div>
+          <label v-else>
+            用户名
+            <input v-model="authDraft.handle" minlength="2" maxlength="32" required autocomplete="username" />
+            <!-- Stated up front rather than revealed by a rejection, and it says what the name is
+                 used for: it is the login name *and* the name shown as @handle, so there is no
+                 second name field to fill in. -->
+            <small class="field-note">中文、英文字母、数字，以及 _ . - ；登录用它，显示也是它。</small>
+          </label>
+          <!-- Optional to the schema and required by whichever deployment asks for a confirmed
+               address. The server decides, and answers REGISTER_EMAIL_REQUIRED if it must. -->
+          <label v-if="authView === 'register'">
+            邮箱
+            <input v-model="authDraft.email" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" />
+            <small class="field-note">用于确认身份；确认前可以阅读，确认后才能发布路线。</small>
+          </label>
+          <label>密码<input v-model="authDraft.password" type="password" minlength="8" maxlength="128" required /></label>
+          <!-- The hidden field. Off-screen rather than display:none, because scripts that fill
+               every input sometimes skip what a browser would not render. A person never sees it,
+               never tabs into it, and posts it empty; the server refuses a registration that
+               fills it. The name must match RegisterIn.company_website on the server. -->
+          <div class="form-decoy" aria-hidden="true">
+            <label>
+              公司网站
+              <input
+                v-model="authDraft.companyWebsite"
+                type="text"
+                :name="HONEYPOT_FIELD"
+                tabindex="-1"
+                autocomplete="off"
+                maxlength="200"
+              />
+            </label>
+          </div>
+        </template>
         <p v-if="authError" role="alert">{{ authError }}</p>
         <p v-if="botCheckProblem" role="alert">{{ botCheckProblem }}</p>
-        <button class="button-ink publish" type="submit" :disabled="authBusy || botCheckPending">
-          {{ botCheckPending ? '请在验证组件中完成验证…' : authMode === 'login' ? '登录' : '注册并登录' }}<span>→</span>
-        </button>
-        <button class="auth-switch" type="button" :disabled="authBusy || botCheckPending" @click="authMode = authMode === 'login' ? 'register' : 'login'">
-          {{ authMode === 'login' ? '没有账号？创建一个' : '已有账号？去登录' }}
-        </button>
+        <template v-if="authView === 'verify-email'">
+          <button class="button-ink publish" type="button" :disabled="authBusy" @click="confirmEmailDone">
+            {{ authBusy ? '正在检查…' : '我已完成验证' }}<span>→</span>
+          </button>
+          <button class="auth-switch" type="button" :disabled="resendState === 'sending'" @click="resendVerification">
+            {{ resendState === 'sending' ? '正在发送…' : resendState === 'sent' ? '已重新发送' : '重新发送确认链接' }}
+          </button>
+          <!-- A view switch, not a cancel: signing in as somebody else is a different intention
+               from abandoning what the reader was doing. The × above is the cancel. -->
+          <button class="auth-switch" type="button" @click="authView = 'login'">返回登录</button>
+        </template>
+        <template v-else>
+          <button class="button-ink publish" type="submit" :disabled="authBusy || botCheckPending">
+            {{ botCheckPending ? '请在验证组件中完成验证…' : authView === 'login' ? '登录' : '创建账号' }}<span>→</span>
+          </button>
+          <button class="auth-switch" type="button" :disabled="authBusy || botCheckPending" @click="authView = authView === 'login' ? 'register' : 'login'">
+            {{ authView === 'login' ? '没有账号？创建一个' : '已有账号？去登录' }}
+          </button>
+        </template>
       </form>
     </div>
   </main>

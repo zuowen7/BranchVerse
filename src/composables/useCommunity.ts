@@ -14,8 +14,16 @@ import { useReader } from './useReader'
 
 type PendingAction =
   | { type: 'like'; storyId: string; nodeId: string; enabled: boolean }
-  | { type: 'compose'; storyId: string; node: StoryNode }
   | { type: 'publish' }
+
+/**
+ * What the account modal is showing.
+ *
+ * Not `login | register`: registration does not end at "signed in" any more, and a two-value flag
+ * cannot say "waiting for a link" without inventing a fourth combination of booleans somewhere
+ * else. The password-reset views join this union with the reset slice.
+ */
+type AuthView = 'login' | 'register' | 'verify-email'
 
 /** The slice of the auth adapter this composable drives, so a test can fake only what is called. */
 export interface CommunityAuth {
@@ -65,7 +73,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const liking = ref(false)
   const authBusy = ref(false)
   const authOpen = ref(false)
-  const authMode = ref<'login' | 'register'>('login')
+  const authView = ref<AuthView>('login')
   const authError = ref('')
   const message = ref('正在连接社区…')
   // `companyWebsite` is the hidden field a person cannot reach; it is only ever filled by
@@ -176,7 +184,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
 
   function requestLogin(action: PendingAction | null = null) {
     pendingAction.value = action
-    authMode.value = 'login'
+    authView.value = 'login'
     authError.value = ''
     authOpen.value = true
   }
@@ -307,8 +315,11 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
 
   function openComposer(context = activeStory.value && current.value ? { storyId: activeStory.value.id, node: current.value } : null) {
     if (!context || navigating.value) return
-    if (!user.value) { requestLogin({ type: 'compose', ...context }); return }
-    // A different node means a different attempt; the old key is not ours to reuse.
+    // A guest may write. The draft is theirs and lives in this browser; it is publishing that
+    // needs an account, and that is where the server says so. Asking for a sign-in before they
+    // can type would turn the first thing they click into a wall, and it would make the flow
+    // docs/account-flow-v0.10.md section 2.2 describes - write, press publish, register, carry
+    // on - impossible to walk at all.
     if (composerContext.value?.node.id !== context.node.id) publishAttempt = null
     composer.show(context)
     void Promise.resolve(source.events({ storyId: context.storyId, nodeId: context.node.id, eventType: 'branch_open', sessionId })).catch(() => undefined)
@@ -354,6 +365,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
 
   async function submitAuth() {
     if (authBusy.value) return
+    if (authView.value !== 'login' && authView.value !== 'register') return
     authBusy.value = true
     authError.value = ''
     authDraft.handle = authDraft.handle.trim().replace(/^@/, '')
@@ -361,7 +373,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     // Only the "@" a reader typed in front of their own name comes off here. Which credential
     // this is - address or handle - is the server's call, and it does its own folding.
     authDraft.identifier = authDraft.identifier.trim().replace(/^@/, '')
-    if (authMode.value === 'login') {
+    if (authView.value === 'login') {
       try {
         user.value = await auth.login({ identifier: authDraft.identifier, password: authDraft.password })
       } catch (error) {
@@ -380,7 +392,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
         authError.value = errorText(error)
         return
       } finally { authBusy.value = false }
-      await afterSignIn()
+      await afterRegister()
       return
     }
     await botCheck.submit(async (answer) => {
@@ -395,31 +407,120 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
         }
         return
       } finally { authBusy.value = false }
-      await afterSignIn()
+      await afterRegister()
     })
+  }
+
+  /**
+   * Run what the reader was doing before the account flow interrupted them - but only if the
+   * account may do it now.
+   *
+   * The capability check is the whole point of this function. Consuming the action because a
+   * session exists is how a reader ends up watching a publish be refused on an address they have
+   * not confirmed, having just been told they were signed in: the action is spent either way, and
+   * the draft looks published to nobody but them. Something this account cannot do yet stays
+   * pending, and the view explaining why is what opens instead - see holdAtVerification.
+   */
+  async function tryResumePendingAction(): Promise<boolean> {
+    const action = pendingAction.value
+    if (!action || !user.value) return false
+    const permitted = action.type === 'like' ? capabilities.value.can_like : capabilities.value.can_publish_route
+    if (!permitted) return false
+    // Cleared synchronously, before anything is awaited: two triggers arriving together - a click
+    // and a tab coming back into focus - cannot both run it.
+    pendingAction.value = null
+    if (action.type === 'like') await performLike(action)
+    // A pending publish is retried by the composer itself; flushing here would race it with
+    // the same key, which the server would answer with the node it already created.
+    if (action.type === 'publish') await publishBranch()
+    return true
   }
 
   /** Everything that follows a successful sign-in, whichever route reached it. */
   async function afterSignIn() {
-    authOpen.value = false
     authDraft.password = ''
     authDraft.companyWebsite = ''
     resendState.value = 'idle'
     message.value = `已登录：@${user.value!.handle}`
     refreshHeldBack()
-    const action = pendingAction.value
-    pendingAction.value = null
-    try { await refreshCurrent() }
-    catch (error) {
-      failed(error, action ?? undefined)
-      if (error instanceof ApiError && error.status === 401) return
+    try { await refreshCurrent() } catch (error) { failed(error) }
+    if (await tryResumePendingAction()) {
+      // Closing the modal leaves it on the view it should open with next time.
+      authView.value = 'login'
+      authOpen.value = false
+      return
     }
-    if (action?.type === 'like') await performLike(action)
-    if (action?.type === 'compose') openComposer(action)
-    // A pending publish is retried by the composer itself; flushing here would race it with
-    // the same key, which the server would answer with the node it already created.
-    if (action?.type === 'publish') await publishBranch()
-    else await flushOutbox()
+    holdAtVerification()
+    if (!authOpen.value) await flushOutbox()
+  }
+
+  /**
+   * Registration does not end where a sign-in ends.
+   *
+   * The account is real and the session is real, so the reader is signed in - but nothing has been
+   * confirmed yet, and the server will refuse to publish. Saying "registered and signed in",
+   * closing the modal and firing the held action at a door that is shut is the exact loop this
+   * slice removes. So the modal stays, the draft stays, the action stays, and the one thing that
+   * stands in the way is what the reader is shown.
+   */
+  async function afterRegister() {
+    authDraft.password = ''
+    authDraft.companyWebsite = ''
+    resendState.value = 'idle'
+    message.value = `已创建账号：@${user.value!.handle}`
+    refreshHeldBack()
+    try { await refreshCurrent() } catch (error) { failed(error) }
+    if (await tryResumePendingAction()) {
+      authView.value = 'login'
+      authOpen.value = false
+      return
+    }
+    holdAtVerification()
+  }
+
+  /** Stay on "check your inbox" while an unconfirmed address is what holds the action back. */
+  function holdAtVerification() {
+    if (pendingAction.value && accountState.value === 'verification-pending') {
+      authView.value = 'verify-email'
+      authOpen.value = true
+      message.value = '确认邮箱后会继续你刚才的操作。'
+      return
+    }
+    authOpen.value = false
+  }
+
+  /**
+   * "我已完成验证" - ask the server whether the link has been followed.
+   *
+   * Asking rather than assuming: the link may have been opened in another tab, another browser or
+   * on a phone, and this page has no way to know. It is a request, not a poll: one click, one
+   * answer, and the reader is told plainly when the answer is still "not yet".
+   */
+  async function confirmEmailDone() {
+    if (authBusy.value) return
+    authBusy.value = true
+    authError.value = ''
+    try {
+      user.value = await auth.me()
+    } catch (error) {
+      authError.value = errorText(error)
+      return
+    } finally { authBusy.value = false }
+    refreshHeldBack()
+    try { await refreshCurrent() } catch (error) { failed(error) }
+    if (await tryResumePendingAction()) {
+      authView.value = 'login'
+      authOpen.value = false
+      message.value = '邮箱已确认，继续你刚才的操作。'
+      return
+    }
+    if (accountState.value === 'verification-pending') {
+      message.value = '还没看到确认：请点开邮件里的链接，或重新发送一封。'
+      return
+    }
+    authView.value = 'login'
+    authOpen.value = false
+    message.value = '邮箱已确认。'
   }
 
   async function logout() {
@@ -466,7 +567,13 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       const verified = await auth.verify(token)
       // The session belongs to whoever is signed in, so its account is only refreshed when the
       // confirmed address is theirs.
-      if (user.value?.id === verified.id) user.value = verified
+      if (user.value?.id === verified.id) {
+        user.value = verified
+        // The link was followed in this tab and the address is this account's, so what the
+        // confirmation was holding back can go ahead now.
+        refreshHeldBack()
+        if (await tryResumePendingAction()) authOpen.value = false
+      }
       verifyNotice.value = {
         kind: 'ok',
         text: user.value?.id === verified.id
@@ -513,13 +620,13 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   }
 
   return {
-    user, accountState, capabilities, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
+    user, accountState, capabilities, online, busy, navigating, publishing, liking, authBusy, authOpen, authView, authError, authDraft,
     botCheck, verifyNotice, verifying, resendState,
     message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
     draft, pendingAction, currentId: reader.currentId, path: reader.path,
     queued, heldBack, flushing,
     bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
-    requestLogin, cancelLogin, submitAuth, logout, resendVerification, verifyEmailToken,
+    requestLogin, cancelLogin, submitAuth, confirmEmailDone, logout, resendVerification, verifyEmailToken,
     flushOutbox, refreshConnectivity, retryQueued, discardQueued,
   }
 }
