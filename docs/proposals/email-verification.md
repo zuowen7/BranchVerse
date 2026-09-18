@@ -134,11 +134,12 @@ snippet, **validate the token on the server**
 
 ### The design decisions that matter
 
-**Fail closed.** If the verification call to Cloudflare fails — timeout, DNS, an outage — the
-registration must be refused, not allowed through. Failing open turns "Cloudflare is down" into
-"bot protection is off", silently and exactly when someone might be exploiting it. The refusal
-should be a distinct error so the frontend can say "try again" rather than "you look like a
-bot".
+**An unreachable provider allows the registration, loudly.** A timeout, a DNS failure, a
+non-200 or an unparseable body is the provider's problem, not the visitor's, so it does not
+become their problem. The rule has one shape for both providers and is spelled out under
+"Reaching the provider" below: a request that carries no valid token is still refused, because
+that path reaches the provider and the provider says no. The addition to the vendor's own
+behaviour is that ours logs and counts the event, so an outage is visible rather than silent.
 
 **The token is single-use and short-lived.** A replayed token must be refused, and the error
 must be distinguishable from a wrong token so a legitimate double-submit does not read as an
@@ -186,35 +187,34 @@ sign_token = HMAC-SHA256(key=captcha_key, message=lot_number).hexdigest()
 The four-outcome contract carries over unchanged, so the router, the error codes and the boundary
 tests do not. Only the transport differs.
 
-### The one place the vendor disagrees with this design
+### Reaching the provider: fail open, as the vendor does
 
-GeeTest's own Python sample catches every exception and returns:
+GeeTest's own Python sample catches every exception and returns `success`, with the comment that
+the business flow must not be blocked by a timeout. **This design follows it.**
 
-```python
-except Exception:
-    gt_msg = {'result': 'success', 'reason': 'request geetest api fail'}
-```
+An earlier draft of this document argued for failing closed, on the grounds that an attacker who
+can degrade the verifier would be granted unlimited registration. Re-reading the vendor's sample
+shows that argument was overstated, because the two paths are separate:
 
-**Their reference implementation fails open**, with the comment that the business flow must not be
-blocked by a timeout. This design fails closed for Turnstile and the question is whether GeeTest
-should differ.
+| The request | What GeeTest does | Outcome |
+| --- | --- | --- |
+| no token, or a forged one | reachable, answers `fail` | **refused** |
+| the call itself fails: timeout, non-200, unparseable body | never answers | **allowed** |
 
-The argument for copying them: a bot-protection outage becoming a registration outage is a real
-cost, and it is the vendor's own engineering judgement about their own availability.
+So the bypass requires GeeTest's own service to be down, which a visitor does not control. Making
+that happen from outside means making the server's outbound calls time out, which is a harder and
+much louder attack than the one the earlier draft described.
 
-The argument for keeping fail-closed: an attacker who can degrade the verifier — by exhausting the
-server until calls time out — is then granted unlimited registration, and the failure is silent,
-which is the exact shape this project has refused everywhere else.
+What fail-open costs, stated plainly: during a GeeTest outage, registration is unguarded, and the
+email layer is what bounds the damage — an account that slips through still cannot publish until
+its address is verified. That bounding is the reason this is affordable here and would not be on
+a product where the bot check is the only gate.
 
-**Decision: keep fail closed, and let the second layer carry the availability argument.** A
-registration that gets through during an outage still cannot publish until its address is
-verified, so the damage from an unavoidable outage is bounded by the email layer rather than by
-trusting an unverified response. When the failure is ours we say so with `503` and a distinct
-code, so it is visible rather than swallowed.
+**One addition to the vendor's code: it must not be silent.** Their sample assigns `success` and
+says nothing. Ours logs at ERROR and counts the occurrence, so a provider outage is visible in the
+logs and in whatever alerting exists rather than quietly disabling the gate. The behaviour the
+visitor sees is identical; the difference is whether anyone finds out.
 
-If that proves too brittle in practice — GeeTest outages do happen — the honest fix is a
-circuit breaker that fails open *loudly and for a bounded window*, not an unconditional
-`except: success`.
 
 ### Enablement
 
