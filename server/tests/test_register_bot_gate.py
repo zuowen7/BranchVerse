@@ -10,14 +10,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.turnstile import TurnstileOutcome
+from app.turnstile import BotCheckOutcome
 
 REGISTRATION = {"handle": "writer", "display_name": "Writer", "bio": "", "password": "a-long-enough-password"}
 
 
 @pytest.fixture
 def app_factory(tmp_path, monkeypatch):
-    def factory(*, secret="", outcome=TurnstileOutcome.VERIFIED):
+    def factory(*, secret="", outcome=BotCheckOutcome.VERIFIED):
         monkeypatch.setenv("BRANCHVERSE_COOKIE_SECURE", "0")
         monkeypatch.setenv("BRANCHVERSE_SESSION_SECRET", "bot-gate-test-secret")
         monkeypatch.setenv("BRANCHVERSE_TURNSTILE_SECRET", secret)
@@ -70,7 +70,7 @@ def test_the_visitor_address_reaches_the_verifier(app_factory):
 
 
 def test_a_refusal_is_a_400_with_its_own_code(app_factory):
-    app, _ = app_factory(secret="a-secret", outcome=TurnstileOutcome.REJECTED)
+    app, _ = app_factory(secret="a-secret", outcome=BotCheckOutcome.REJECTED)
 
     with TestClient(app) as client:
         refused = client.post("/api/v1/auth/register", json=body(turnstile_token="a-token"))
@@ -81,7 +81,7 @@ def test_a_refusal_is_a_400_with_its_own_code(app_factory):
 
 def test_a_spent_token_is_a_400_that_says_retry(app_factory):
     """Distinguishable from a refusal, because a double-submit is not an attack."""
-    app, _ = app_factory(secret="a-secret", outcome=TurnstileOutcome.DUPLICATE)
+    app, _ = app_factory(secret="a-secret", outcome=BotCheckOutcome.DUPLICATE)
 
     with TestClient(app) as client:
         refused = client.post("/api/v1/auth/register", json=body(turnstile_token="a-token"))
@@ -90,20 +90,20 @@ def test_a_spent_token_is_a_400_that_says_retry(app_factory):
     assert refused.json()["code"] == "BOT_CHECK_EXPIRED"
 
 
-def test_an_unreachable_verifier_refuses_with_503(app_factory):
-    """Fail closed: an outage must not become silently disabled bot protection."""
-    app, _ = app_factory(secret="a-secret", outcome=TurnstileOutcome.UNAVAILABLE)
+def test_an_unreachable_verifier_allows_the_registration(app_factory):
+    """The provider's outage is not the visitor's problem, so it does not become one. What
+    bounds the damage is the email layer: the account still cannot publish unverified."""
+    app, _ = app_factory(secret="a-secret", outcome=BotCheckOutcome.DEGRADED)
 
     with TestClient(app) as client:
-        refused = client.post("/api/v1/auth/register", json=body(turnstile_token="a-token"))
+        created = client.post("/api/v1/auth/register", json=body(turnstile_token="a-token"))
 
-    assert refused.status_code == 503
-    assert refused.json()["code"] == "BOT_CHECK_UNAVAILABLE"
+    assert created.status_code == 201
 
 
 @pytest.mark.parametrize(
     "outcome",
-    [TurnstileOutcome.REJECTED, TurnstileOutcome.DUPLICATE, TurnstileOutcome.UNAVAILABLE],
+    [BotCheckOutcome.REJECTED, BotCheckOutcome.DUPLICATE],
 )
 def test_a_refused_registration_leaves_no_account_behind(app_factory, outcome):
     """The gate has to run before the account exists, not after."""
@@ -119,7 +119,7 @@ def test_a_refused_registration_leaves_no_account_behind(app_factory, outcome):
 
 
 def test_a_missing_token_is_refused_when_the_gate_is_on(app_factory):
-    app, seen = app_factory(secret="a-secret", outcome=TurnstileOutcome.REJECTED)
+    app, seen = app_factory(secret="a-secret", outcome=BotCheckOutcome.REJECTED)
 
     with TestClient(app) as client:
         refused = client.post("/api/v1/auth/register", json=body())

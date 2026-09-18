@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, Request, Response, status
 
+from ..botcheck import BotCheckOutcome
 from ..client_ip import resolve_client_ip
-from ..errors import InvalidOperation, TooManyRequests, Unavailable
+from ..errors import InvalidOperation, TooManyRequests
 from ..schemas import LoginIn, RegisterIn, UserOut
 from ..services.auth import SESSION_DAYS
-from ..turnstile import TurnstileOutcome
 from .dependencies import current_user
 
 router = APIRouter(prefix="/api/v1/auth", tags=["accounts"])
@@ -45,13 +45,14 @@ def _enforce_not_a_bot(request: Request, token: str | None) -> None:
     )
     outcome = request.app.state.verify_turnstile(token, secret=settings.turnstile_secret, remote_ip=client)
 
-    if outcome is TurnstileOutcome.VERIFIED:
+    if outcome is BotCheckOutcome.VERIFIED:
         return
-    if outcome is TurnstileOutcome.UNAVAILABLE:
-        # Fail closed. Allowing this through would turn a Cloudflare outage into silently
-        # disabled bot protection, precisely when someone might be exploiting it.
-        raise Unavailable("the bot check could not be completed, try again shortly", code="BOT_CHECK_UNAVAILABLE")
-    if outcome is TurnstileOutcome.DUPLICATE:
+    if outcome is BotCheckOutcome.DEGRADED:
+        # The provider could not be reached, so this is our problem rather than the visitor's,
+        # and the registration proceeds. The verifier has already logged it at ERROR, which is
+        # the difference between this and the vendor's sample: they allow it and say nothing.
+        return
+    if outcome is BotCheckOutcome.DUPLICATE:
         raise InvalidOperation("the bot check expired, please try again", code="BOT_CHECK_EXPIRED")
     raise InvalidOperation("the bot check failed", code="BOT_CHECK_FAILED")
 
