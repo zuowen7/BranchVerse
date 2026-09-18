@@ -244,6 +244,18 @@ visitor sees is identical; the difference is whether anyone finds out.
 half-configured provider refuses at startup rather than accepting everything, because that
 failure is silent.
 
+**GeeTest's signup wants a site URL, so it cannot be set up before the site exists.** Its
+developer registration form requires 邮箱 / 所属区域 / 站点网址, and there is no URL to give until
+something is deployed. That makes it the one piece of this feature that has to come *after* a
+first deploy, which is worth knowing before planning the work: a free platform URL
+(`*.up.railway.app`) is enough, a custom domain is not required.
+
+It also means shipping without it is a supported path rather than a gap. Order the layers by
+cost, and the first three are already there and need no provider account at all: the honeypot
+(zero cost), email confirmation, and the registration throttle. The bot check is the fourth,
+and switching it on later is a config change — `off` to `geetest` plus the two values — with no
+code change, because the provider seam was built for exactly that.
+
 ### The browser side
 
 From the [web integration
