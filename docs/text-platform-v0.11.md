@@ -6,6 +6,8 @@
 >
 > Goal: 把当前“community preview”收敛成一个普通用户可以直接使用的 **文本分支小说网站**，验证“阅读 → 选择 → 探索其他分支 → 从这里续写 → 发布 → 被其他人阅读”这个核心循环。
 >
+> Next reader layer: [v0.12 沉浸阅读、故事地图、世界系谱与搜索](reader-experience-v0.12.md)。v0.11 先完成文本核心闭环，v0.12 再把同一套 Story/Node 数据扩展成 Interactive / Immersive / Map / Lineage / Search 五种消费能力。
+>
 > Out of scope: AI 视频、视觉小说资产管线、影游、游戏引擎、推荐模型、PostgreSQL、Redis、微服务、复杂社交关系、完整创作者后台。
 
 ---
