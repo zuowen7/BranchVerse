@@ -224,6 +224,48 @@ visitor sees is identical; the difference is whether anyone finds out.
 half-configured provider refuses at startup rather than accepting everything, because that
 failure is silent.
 
+### The browser side
+
+From the [web integration
+guide](https://docs.geetest.com/BehaviorVerification/deploy/client/web) and the [web API
+reference](https://docs.geetest.com/BehaviorVerification/apirefer/api/web). Three details decide
+the implementation, and two would be easy to get wrong.
+
+**Initialize at page load, not when the modal opens.** The vendor is explicit: the captcha has
+to be initialized while the page is loading, "otherwise the verification shall not be able to
+detect user's behavioral data of how they operate on the page, resulting in invalid
+verification". Initialising it when someone clicks "register" throws away the behaviour the
+decision is based on, and it fails as *invalid* rather than as an error. So `initGeetest4` runs
+when the community app mounts, and the widget is only *shown* later.
+
+**Use `product: 'bind'`.** The register form lives in a modal, and `bind` exists for exactly
+that: instead of `appendTo` rendering a button into the page, the submit handler calls
+`captchaObj.showCaptcha()` and submission continues in `onSuccess`. `float` and `popup` both
+expect to own a visible element in the flow.
+
+```js
+initGeetest4({ captchaId, product: 'bind', language: 'zho' }, (captcha) => {
+  captcha.onSuccess(() => submit(captcha.getValidate()))   // {lot_number, captcha_output, pass_token, gen_time}
+  captcha.onClose(() => showMessage('需要完成验证才能注册'))
+  captcha.onError(() => showMessage('验证组件加载失败，请刷新后重试'))
+})
+```
+
+**`reset()` after a refused verification.** `getValidate()` returns a spent token; a second
+submit with it is refused, correctly. When the server answers `BOT_CHECK_FAILED` or
+`BOT_CHECK_EXPIRED`, the form calls `captcha.reset()` before letting anyone try again, or the
+next attempt is guaranteed to fail.
+
+The `captchaId` is public and arrives as `VITE_GEETEST_CAPTCHA_ID`. A missing one is not an
+error: the widget simply does not render, which is what local development and a deployment with
+`BRANCHVERSE_BOT_CHECK=off` both want.
+
+**Login does not get a captcha.** It is already throttled per address and per account and spends
+Argon2 on every attempt, so a challenge on every login would tax every returning reader to slow
+down an attack that is already slow. If credential stuffing ever shows up in the logs, the
+honest response is a challenge *after* failures, not before the first one.
+
+
 
 ## Slices
 
