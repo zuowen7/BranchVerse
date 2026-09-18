@@ -279,13 +279,13 @@ onUnmounted(() => {
         <h2>{{ authMode === 'login' ? '登录社区' : '创建社区账号' }}</h2>
         <p>账号密码只用于确认你的作者身份。</p>
         <label>
-          Handle
+          {{ authMode === 'register' ? '用户名' : 'Handle' }}
           <input v-model="authDraft.handle" minlength="2" maxlength="32" required autocomplete="username" />
-          <!-- Stated up front rather than revealed by a rejection. The rule is a whitelist, so the
-               wording names what is allowed instead of what is not. -->
-          <small class="field-note">中文、英文字母、数字，以及 _ . - ；登录和 @ 显示都用它。</small>
+          <!-- Stated up front rather than revealed by a rejection, and it says what the name is
+               used for: it is the login name *and* the name shown as @handle, so there is no
+               second name field to fill in. -->
+          <small class="field-note">中文、英文字母、数字，以及 _ . - ；登录用它，显示也是它。</small>
         </label>
-        <label v-if="authMode === 'register'">显示名称<input v-model="authDraft.displayName" maxlength="64" required /></label>
         <!-- Optional to the schema and required by whichever deployment asks for a confirmed
              address. The server decides, and answers REGISTER_EMAIL_REQUIRED if it must. -->
         <label v-if="authMode === 'register'">

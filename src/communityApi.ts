@@ -107,11 +107,17 @@ export async function checkCommunityApi(): Promise<boolean> {
   }
 }
 
-export function registerCommunityUser(input: { handle: string; displayName: string; password: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }) {
+export function registerCommunityUser(input: { handle: string; displayName?: string; password: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }) {
+  const displayName = (input.displayName ?? '').trim()
   return request<CommunityUser>('/auth/register', {
     method: 'POST',
     body: JSON.stringify({
-      handle: input.handle, display_name: input.displayName, password: input.password,
+      handle: input.handle,
+      // Omitted rather than sent empty, because the server treats those two differently: leaving it
+      // out means "use the handle", while an empty value is refused as a name somebody cleared.
+      // Sending '' would turn the form's own blank field into an error.
+      ...(displayName ? { display_name: displayName } : {}),
+      password: input.password,
       email: input.email || null,
       // The hidden field, posted exactly as the form holds it: empty for every person, and
       // something else only for whatever filled every input. The server decides what that means.

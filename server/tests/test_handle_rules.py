@@ -131,3 +131,39 @@ def test_an_existing_latin_account_is_unaffected(client):
     signed_in = client.post("/api/v1/auth/login", json={"handle": "legacy-owner", "password": PASSWORD})
 
     assert signed_in.status_code == 200
+
+
+def test_the_display_name_can_be_left_out(client):
+    """A handle already is the name, so the second field is optional rather than a repetition.
+
+    The form no longer asks for it; the API still accepts it, for a name that differs.
+    """
+    created = client.post("/api/v1/auth/register", json={"handle": "槐序", "password": PASSWORD})
+
+    assert created.status_code == 201, created.text
+    assert created.json()["display_name"] == "槐序"
+
+
+def test_a_supplied_display_name_is_still_used_and_trimmed(client):
+    created = client.post("/api/v1/auth/register", json={
+        "handle": "huaixu", "display_name": "  槐序  ", "password": PASSWORD,
+    })
+
+    assert created.status_code == 201
+    assert created.json()["display_name"] == "槐序"
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_a_display_name_that_was_cleared_is_still_refused(client, blank):
+    """Omitted and emptied are different intentions.
+
+    Leaving the field out means "use my handle". Typing a name and then deleting it means the
+    person expects to be told, so silently substituting the handle would let them believe a name
+    had been stored.
+    """
+    refused = client.post("/api/v1/auth/register", json={
+        "handle": "huaixu", "display_name": blank, "password": PASSWORD,
+    })
+
+    assert refused.status_code == 422, refused.text
+    assert "显示名称" in refused.text

@@ -42,6 +42,24 @@ describe('API boundary', () => {
     expect(checked.email).toBe('w@example.com')
   })
 
+  it('omits the display name when it is blank, instead of sending an empty one', async () => {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+
+    // The form no longer has the field, so it arrives empty. The server refuses an empty
+    // display_name but fills in the handle when the field is absent, and those are deliberately
+    // different answers - so this boundary has to omit rather than send ''.
+    await registerCommunityUser({ handle: '槐序', displayName: '', password: 'a-long-password' })
+    const omitted = JSON.parse(fetcher.mock.calls[0][1]?.body as string)
+    expect(omitted).not.toHaveProperty('display_name')
+    expect(omitted.handle).toBe('槐序')
+
+    // A name that differs is still sent, and trimmed.
+    await registerCommunityUser({ handle: 'huaixu', displayName: '  槐序  ', password: 'a-long-password' })
+    const sent = JSON.parse(fetcher.mock.calls[1][1]?.body as string)
+    expect(sent.display_name).toBe('槐序')
+  })
+
   it('posts the hidden field as the form holds it, empty for every person', async () => {
     const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
     vi.stubGlobal('fetch', fetcher)

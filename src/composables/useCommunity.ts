@@ -21,7 +21,7 @@ type PendingAction =
 export interface CommunityAuth {
   me(): Promise<CreatorProfile>
   login(input: { handle: string; password: string }): Promise<CreatorProfile>
-  register(input: { handle: string; password: string; displayName: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }): Promise<CreatorProfile>
+  register(input: { handle: string; password: string; displayName?: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }): Promise<CreatorProfile>
   requestVerification(email: string): Promise<void>
   verify(token: string): Promise<CreatorProfile>
   logout(): Promise<void>

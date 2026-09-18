@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 RouteKind = Literal["canon", "community", "personal"]
 Visibility = Literal["public", "unlisted", "private"]
@@ -101,6 +101,19 @@ class BotCheckIn(BaseModel):
 
 
 class RegisterIn(UserUpsert):
+    """Registration, where the display name may be left out.
+
+    A handle already *is* the name: it signs you in and it is what people read as `@handle`.
+    Asking for a second name that almost always repeats the first is one field too many, so
+    omitting it means "use the handle".
+
+    Supplying it *blank* is still refused, which is a different thing and was already a deliberate
+    rule here: substituting the handle for a name somebody typed and then emptied would let them
+    believe a name had been stored. Omitted and emptied are different intentions, so they get
+    different answers.
+    """
+
+    display_name: str | None = Field(default=None, max_length=64)
     password: str = Field(min_length=8, max_length=128)
     # Optional here, required by the route when the deployment asks for a confirmed address.
     # Validating that in the schema would mean the request model had to know the deployment.
@@ -114,6 +127,22 @@ class RegisterIn(UserUpsert):
     @classmethod
     def trim_display_name(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def default_display_name_to_handle(self):
+        """Omitted means "use the handle". Emptied does not.
+
+        A model validator rather than a field validator because Pydantic does not run field
+        validators for a field left at its default - so the omitted case, which is the whole point,
+        would never reach one. `model_fields_set` is what distinguishes omitted from emptied.
+        """
+        if "display_name" not in self.model_fields_set:
+            self.display_name = self.handle
+        elif not self.display_name:
+            # Present but empty. Substituting the handle here would let someone believe the name
+            # they typed had been stored.
+            raise ValueError("显示名称不能为空；不想单独起名就留空这一栏，会直接使用 Handle")
+        return self
 
     @field_validator("email", mode="before")
     @classmethod
