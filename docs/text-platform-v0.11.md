@@ -502,7 +502,19 @@ choiceLabel
 body
 title
 ending
+derivationPermission
 ~~~
+
+当当前 Story 的 `derivation_policy=open` 时，在“更多设置”中提供一个**默认关闭**的站内衍生授权：
+
+~~~text
+□ 允许其他人在 BranchVerse 内基于这条续写开启独立世界
+  会保留这条路线和你的作者署名。
+~~~
+
+原因：Story owner 允许 Variant，不等于 community author 自动同意自己的正文成为独立 Variant 的来源。
+
+若不勾选，仍可正常发布 community route，只是该 node 的 `derivation_permission=story_only`。
 
 ---
 
