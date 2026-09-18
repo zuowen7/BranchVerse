@@ -101,14 +101,77 @@ discard sign-ups.
 `{BRANCHVERSE_PUBLIC_URL}/verify?token=...` — a frontend route that reads the token and calls
 the API. The token stays out of the API's own logs and referrers.
 
+## Bot registration
+
+Email verification proves an address is real. It does not prove a person is behind it: a script
+with a working inbox satisfies it. These are two different gates and neither replaces the other.
+
+Layered, cheapest first:
+
+| Layer | Stops | Cost |
+| --- | --- | --- |
+| **Turnstile** on the form | Scripted submission | Free, unlimited verifications, no user interaction for most visitors |
+| **Email verification** | Scripts without a working inbox | The mailer from the section above |
+| **Disposable-address blocking** | The cheap version of the above | A list to maintain |
+| **The existing register throttle** | Volume from one address | Already built |
+| **A honeypot field** | Naive bots that fill every input | A hidden input and one comparison |
+
+`fastapi-users` does not cover this, because it is not an auth-flow concern — it is a
+form-abuse concern, and Cloudflare is the right place to solve it.
+
+### Why this changes the order of work
+
+Turnstile **does not require the domain to be proxied through Cloudflare**
+([plans](https://developers.cloudflare.com/turnstile/plans/index.md)). It is a widget on one
+form plus a server-side check, available on the free plan with unlimited verifications. So bot
+protection can land before the Cloudflare proxy work, rather than after it — and it is worth
+doing before the proxy, because registration is the endpoint that bots actually target.
+
+Turnstile's own clickjacking, origin, and pre-clearance handling is documented separately; the
+integration here is the three steps Cloudflare documents: create a widget, add the client
+snippet, **validate the token on the server**
+([Cloudflare's guide](https://developers.cloudflare.com/use-cases/solutions/protect-sensitive-forms-fraud-abuse/)).
+
+### The design decisions that matter
+
+**Fail closed.** If the verification call to Cloudflare fails — timeout, DNS, an outage — the
+registration must be refused, not allowed through. Failing open turns "Cloudflare is down" into
+"bot protection is off", silently and exactly when someone might be exploiting it. The refusal
+should be a distinct error so the frontend can say "try again" rather than "you look like a
+bot".
+
+**The token is single-use and short-lived.** A replayed token must be refused, and the error
+must be distinguishable from a wrong token so a legitimate double-submit does not read as an
+attack.
+
+**Server-side only.** The widget is decoration until the server verifies the token against
+Cloudflare with the secret key. A client that reports success is reporting nothing.
+
+**Honeypot is worth adding even with Turnstile.** It costs one hidden input and catches the
+cheapest bots before they consume a Turnstile verification.
+
+### What none of this stops
+
+A funded attacker can pay a human to solve challenges, or rent a captcha farm. Every layer here
+raises the cost of a fake account; none makes it infinite. The realistic goal is that a fake
+account costs more than it is worth on a story platform, and that the register endpoint cannot
+be used as a free bulk-email or storage primitive.
+
+
 ## Slices
 
-1. **Schema and mailer.** Migration, `Mailer` protocol, both backends, settings and validation,
+Turnstile comes first: it needs no proxy work, it is free with unlimited verifications, and
+registration is the endpoint bots target.
+
+1. **Turnstile.** Server-side verification with a fail-closed refusal, the widget on the
+   register form, settings and validation, tests. Independent of everything below.
+2. **Schema and mailer.** Migration, `Mailer` protocol, both backends, settings and validation,
    tests. No endpoint changes, so no behaviour change: a self-contained commit.
-2. **Endpoints and gate.** Registration takes an email and sends; resend; verify; publishing
+3. **Endpoints and gate.** Registration takes an email and sends; resend; verify; publishing
    and story creation require a verified address.
-3. **Frontend.** Email field, verification route, and a standing "verify your address" notice
+4. **Frontend.** Email field, verification route, and a standing "verify your address" notice
    with a resend button.
-4. **Deployment.** Resend settings in `.env.example`, the deploy checklist, and the SPF/DKIM
+5. **Deployment.** Resend settings in `.env.example`, the deploy checklist, and the SPF/DKIM
    records the sending domain needs — without those, the mail arrives in spam and the feature
    is indistinguishable from broken.
+6. **Honeypot.** One hidden input, one comparison, after the above works.
