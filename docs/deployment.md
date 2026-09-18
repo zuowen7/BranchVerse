@@ -95,7 +95,8 @@ Both detect the `Dockerfile` automatically.
   Render calls this a Disk, Railway a Volume.
 - **Environment.** Set `BRANCHVERSE_SESSION_SECRET` (long random),
   `BRANCHVERSE_COOKIE_SECURE=1`, and optionally `BRANCHVERSE_SEED_DEMO=0`.
-- **Port.** Expose `8000`.
+- **Port.** The container listens on `$PORT`, defaulting to `8000`. Leave it alone unless the
+  platform says otherwise — see the note below, which is the one that costs a deploy to learn.
 
 The image is the same one you would run yourself, so moving between self-hosting and a
 managed platform later costs nothing but a volume copy.
@@ -114,7 +115,24 @@ seconds. The instruction has been removed from the image, and it was never earni
 `docker-compose.yml` declares the named volume explicitly and a platform mounts its own, so what
 `VOLUME` actually did was create a silent anonymous volume on a bare `docker run`.
 
-**2. A volume mounts root-owned, so the non-root user cannot write to it.** The image runs as
+**2. The container must listen on `$PORT`, because the platform uses that value to health-check
+it.** Railway injects a `PORT` variable, per [its healthcheck
+docs](https://docs.railway.com/deployments/healthchecks):
+
+> Railway will inject a `PORT` environment variable that your application should listen on. This
+> variable's value is also used when performing health checks on your deployments.
+
+An image that binds a fixed port regardless of `PORT` is therefore probed on a port nothing is
+listening to. The symptom is the confusing one this cost a deploy to learn: **the application
+starts perfectly and logs `Uvicorn running on http://0.0.0.0:8000`, the deployment fails its
+healthcheck, and not one request appears in the application log** — because the probe never
+reached it. Nothing is broken; the two sides are simply talking about different ports.
+
+The image now follows `$PORT` and defaults it to `8000`, so a plain `docker run`, the compose
+file and a platform all work without configuration. Custom `CMD`s that hardcode a port
+reintroduce exactly this failure.
+
+**3. A volume mounts root-owned, so the non-root user cannot write to it.** The image runs as
 uid 10001 and mounts the database at `/app/data`. On a platform the mounted volume is owned by
 root, so `uid 10001` cannot create or open the SQLite file: the process crashes during startup,
 the container exits, and the platform reports it as a *healthcheck* failure - which points at

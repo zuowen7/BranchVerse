@@ -24,7 +24,8 @@ ENV PYTHONUNBUFFERED=1 \
     BRANCHVERSE_STATIC_DIR=/app/dist \
     BRANCHVERSE_COOKIE_SECURE=1 \
     BRANCHVERSE_DOCS_ENABLED=0 \
-    BRANCHVERSE_TRUST_PROXY=1
+    BRANCHVERSE_TRUST_PROXY=1 \
+    PORT=8000
 
 # BRANCHVERSE_SESSION_SECRET is deliberately absent. It must arrive at runtime, and
 # startup fails if HTTPS is combined with the built-in placeholder secret.
@@ -57,8 +58,14 @@ USER 10001:10001
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD ["python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status == 200 else 1)"]
+    CMD ["python", "-c", "import os, sys, urllib.request; port = os.environ.get('PORT', '8000'); sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=2).status == 200 else 1)"]
 
-# --workers 1 is deliberate. SQLite serializes writers, so extra processes would
-# trade concurrency for "database is locked" errors. See docs/deployment.md.
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+# --workers 1 is deliberate: SQLite serializes writers, so extra processes would trade
+# concurrency for "database is locked" errors. See docs/deployment.md.
+#
+# The port follows $PORT, which defaults to 8000 above rather than being hardcoded here.
+# Railway injects PORT and *uses its value for health checks*, so an image that always binds
+# 8000 regardless is probed on a port nothing is listening to: the application starts
+# perfectly, logs that it is running, and the deployment still fails its healthcheck with no
+# request ever reaching the app. Shell form is required for the variable to expand.
+CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
