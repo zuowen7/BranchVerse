@@ -6,7 +6,7 @@
 >
 > Related: [v0.10 账号体系重构](account-flow-v0.10.md)
 >
-> Goal: 在不重写 Story / Node / provenance 的前提下，引入最小但完整的 Creator 子系统，让经过授权的创作者可以创建新的故事世界、维护官方 Canon、控制社区续写，并在发布前完成预览和检查。
+> Goal: 在不重写 Node provenance 的前提下，引入 Story Owner / Creator 子系统：普通注册用户可以在已有 Story 内续写，也可以从允许衍生的任意路线开启独立 Variant Story；Creator 则额外拥有“从零创建 Original Story”的资格。每个新 Story 都维护自己的 Canon，并永久保留 Story 级来源关系。
 >
 > Product language: 当前阶段把一个顶层 **Story** 视为“故事世界 / 宇宙的最小单位”。暂时不新增 Universe 层；只有当一个世界观下确实需要多个相互独立作品时，才向上抽象 Universe。
 
@@ -14,77 +14,106 @@
 
 # 0. 结论
 
-BranchVerse 当前实际存在两类完全不同的创作行为：
+BranchVerse 需要同时支持两层分叉：
 
 ~~~text
-普通用户
-→ 在已有 Story 的具体节点“从这里续写”
-→ 创建 community route
+第一层：Story 内部分支
 
-Creator
-→ 创建一个全新的 Story
-→ 写官方开篇和 Canon
-→ 决定社区是否可以从这个 Story 继续创作
+Story
+  └── Node
+       ├── Canon route
+       ├── Community route A
+       └── Community route B
+
+第二层：Story 本身衍生
+
+Original Story
+  ├── Variant Story A
+  │      ├── own Canon
+  │      ├── own Community routes
+  │      └── Variant Story A-1
+  └── Variant Story B
 ~~~
 
-正式产品不应继续让“是否登录”决定这两种能力。
+因此账号能力不能再简单分成“Creator 能建 Story、Member 不能建 Story”。
 
-v0.11 推荐角色模型：
+正式模型是：
 
 ~~~text
 Guest
-  └─ 阅读公开故事
+  └─ 阅读公开故事 / 分支
 
 Member
-  ├─ 阅读
-  ├─ 点赞
-  └─ 从允许社区创作的 Story 中续写
+  ├─ 阅读、选择、点赞
+  ├─ 在允许的 Story 内创建并发布 community route
+  ├─ 从别人 community route 继续写
+  ├─ 从允许衍生的 Story / Node 开启 Variant Story
+  └─ 成为自己 Variant Story 的 owner，维护它的 Canon
 
 Creator
   ├─ Member 全部能力
-  ├─ 创建 Story
-  ├─ 写自己 Story 的 Canon
-  ├─ 编辑 Story 信息
-  ├─ 预览未发布 Story
-  ├─ 发布 / 归档自己的 Story
-  └─ 控制社区续写开关
+  ├─ 从零创建 Original Story
+  └─ 成为该 Original Story 的 owner
 
 Admin
   ├─ Creator 资格授予 / 撤销
   └─ 平台级内容治理
 ~~~
 
-Creator 第一阶段不是“职业认证”，而是一个内容创建权限。
+核心原则：
 
-不要引入实名认证、身份证、创作者等级、签约和收益体系。
+> **所有 active Member 都能创作；Creator 的额外特权只是“从无到有创建原创世界”。**
+
+另一条同样重要的原则：
+
+> **Story Owner 不等于 Creator。**
+
+一个普通 Member 从现有世界衍生出 Variant Story 后，就是那个 Variant Story 的 owner，有权维护其 Canon；他不需要先申请 Creator。
+
+Creator 第一阶段不是职业认证，只是 Original Story creation grant。
 
 ---
 
-# 1. 为什么不能继续让所有账号直接创建 Story
+# 1. 顶层 Story 有两种创建来源
 
-当前后端 POST /api/v1/stories 只要求：
+当前 POST /api/v1/stories 对所有 verified user 开放，语义过于宽泛。
+
+正式产品把“创建 Story”拆成两个不同操作。
+
+## 1.1 Original Story：从零创建
 
 ~~~text
-current_user
-+ verified email
-+ publish budget
+Creator
+→ 创建全新的世界
+→ derivation_kind = original
 ~~~
 
-因此从权限模型看，每一个有效账号都能创建顶层 Story。
+只有 active Creator 可以做。
 
-公开以后容易出现：
+这样控制：
 
-- 空壳 Story；
-- 只写标题不写开篇；
-- 测试 Story；
-- 批量占 slug；
-- 垃圾内容污染 Library；
-- 创作者和普通二创用户边界消失；
-- 后续世界设定、Canon 管理、视觉资产权限无处挂载。
+- 空壳世界；
+- 批量测试 Story；
+- 垃圾 Story；
+- slug 抢占；
+- 首页被低质量顶层世界污染。
 
-正式规则改为：
+## 1.2 Variant Story：从已有路线衍生
 
-> **普通 Member 可以续写已有世界；只有 Creator 可以创建新的世界。**
+~~~text
+Active Member
+→ 在 Reader 中选择某个允许衍生的 node
+→ “从这里开启另一个世界”
+→ 创建独立 Variant Story
+~~~
+
+这不要求 Creator grant。
+
+因为它不是凭空制造一个顶层世界，而是 BranchVerse 核心玩法的一部分：把一个叙事可能性提升成独立世界继续发展。
+
+因此正确规则是：
+
+> **普通 Member 不能凭空创建 Original Story，但可以从已有世界衍生 Variant Story。**
 
 ---
 
@@ -145,6 +174,87 @@ Universe
 - 跨作品资产。
 
 在没有多个独立 Story 共享一个世界观之前，提前加 Universe 只会制造空抽象。
+
+---
+
+## 2.3 Story Derivation Graph：Story 自己也有 provenance
+
+Node 已经有 ancestry；现在 Story 也需要 ancestry。
+
+建议每个 Story 增加：
+
+~~~text
+derivation_kind
+forked_from_story_id
+forked_from_node_id
+origin_story_id
+derivation_depth
+~~~
+
+示例：
+
+~~~text
+S0《雨夜列车》
+kind = original
+origin_story_id = S0
+depth = 0
+
+        ↓ 从 node-27 开启另一个世界
+
+S1《没有驶来的列车》
+kind = variant
+forked_from_story_id = S0
+forked_from_node_id = node-27
+origin_story_id = S0
+depth = 1
+
+        ↓ 从 S1/node-83 再衍生
+
+S2《永夜站台》
+kind = variant
+forked_from_story_id = S1
+forked_from_node_id = node-83
+origin_story_id = S0
+depth = 2
+~~~
+
+这形成第二张图：
+
+~~~text
+Node Graph
++
+Story Derivation Graph
+~~~
+
+Variant Story 必须永久保留来源，不允许通过普通编辑改写 provenance。
+
+### 不复制整棵 Story
+
+“开启另一个世界”不是复制原 Story 所有 nodes。
+
+第一版语义：
+
+~~~text
+source Story / source Node
+        ↓
+创建 Variant Story shell
+        ↓
+记录 immutable derivation reference
+        ↓
+Variant owner 从该剧情状态写自己的新 Canon
+~~~
+
+历史上下文通过 lineage 引用原世界；Variant 只存自己新产生的内容。
+
+这可以避免大量正文复制和后续同步问题。
+
+### 与 Node revision 的关系
+
+v0.11 还没有完整 revision system，因此：
+
+> 已经被 Variant Story 引用的公开 source node，不允许破坏性修改或删除。
+
+未来引入 Node Revision 后，Variant 可进一步固定到 forked_from_revision_id。
 
 ---
 
@@ -246,44 +356,59 @@ python -m scripts.revoke_creator <handle>
 
 # 4. Account Capabilities 扩展
 
-v0.10 已规划由服务端返回 capabilities。
+不要继续使用含糊的 can_create_story 表达两个不同能力。
 
-Creator 子系统继续复用同一套能力模型。
+推荐服务端 capabilities：
 
-建议：
+~~~text
+can_like
+can_publish_route
+can_derive_story
+can_create_original_story
+~~~
 
 ### Guest
 
 ~~~text
 can_like = false
-can_publish = false
-can_create_story = false
-can_write_canon = false
+can_publish_route = false
+can_derive_story = false
+can_create_original_story = false
 ~~~
 
 ### Active Member
 
 ~~~text
 can_like = true
-can_publish = true
-can_create_story = false
-can_write_canon = false
+can_publish_route = true
+can_derive_story = true
+can_create_original_story = false
 ~~~
 
 ### Creator
 
 ~~~text
 can_like = true
-can_publish = true
-can_create_story = true
-can_write_canon = true
+can_publish_route = true
+can_derive_story = true
+can_create_original_story = true
 ~~~
 
-注意：
+Canon 写入能力不应是一个纯账号 capability。
 
-> can_write_canon 只代表具备 Creator 资格；真正写某个 Story 的 Canon 仍必须满足 story.owner_id == user.id。
+真正规则是：
 
-服务端永远重新检查权限。
+~~~text
+user owns Story
+AND Story lifecycle permits writing
+AND
+(
+  Story is variant
+  OR user has Creator grant for an original Story
+)
+~~~
+
+也就是说，普通 Member 可以维护自己衍生出来的 Variant Canon。
 
 ---
 
@@ -306,11 +431,28 @@ v0.11 应新增：
 status = draft | published | archived
 ~~~
 
-推荐 stories 增加字段：
+推荐 stories 增加：
 
 ~~~text
 status TEXT NOT NULL
 branch_policy TEXT NOT NULL
+derivation_policy TEXT NOT NULL
+
+derivation_kind TEXT NOT NULL
+forked_from_story_id TEXT NULL
+forked_from_node_id TEXT NULL
+origin_story_id TEXT NOT NULL
+derivation_depth INTEGER NOT NULL
+~~~
+
+其中：
+
+~~~text
+branch_policy
+→ 别人能否在当前 Story 内继续写
+
+derivation_policy
+→ 别人能否把当前 Story / 路线提升成独立 Variant Story
 ~~~
 
 ## 5.1 draft
@@ -347,17 +489,36 @@ POST /api/v1/stories/{story_id}/publish
 
 # 6. Story 发布前置条件
 
-服务端 publish 至少校验：
+Original 和 Variant 都走显式 publish，但权限来源不同。
 
-- owner 仍有 Creator grant；
+共同条件：
+
+- actor 是 Story owner；
 - Story status = draft；
-- title 合法；
-- description 达到最低要求；
+- title / description 合法；
 - root_node_id 存在；
-- root node 为 canon；
-- root node author_id = owner；
+- root 为该 Story 自己的 canon；
+- root author_id = owner；
 - narrative ancestry 合法；
 - visibility 合法。
+
+Original Story 额外要求：
+
+~~~text
+active Creator grant
+~~~
+
+Variant Story 额外要求：
+
+~~~text
+derivation_kind = variant
+forked_from_story_id 存在
+forked_from_node_id 存在
+source provenance 仍然有效
+owner 是创建该 Variant 的 Member
+~~~
+
+普通 Member 不需要 Creator grant 就能发布自己的 Variant Story。
 
 机器码建议：
 
@@ -367,37 +528,81 @@ STORY_ROOT_NOT_CANON
 STORY_NOT_OWNER
 STORY_ALREADY_PUBLISHED
 CREATOR_REQUIRED
+DERIVATION_NOT_ALLOWED
+DERIVATION_SOURCE_INVALID
 ~~~
-
-前端映射为人类可读文案。
 
 ---
 
-# 7. 社区续写策略
+# 7. 两种 Remix Policy
 
-Creator 应该能决定自己的世界是否接受社区续写。
+Story Owner 需要分别控制两种完全不同的创作行为。
 
-v0.11 只实现两态：
+## 7.1 branch_policy
+
+回答：
+
+> 别人能不能留在我的 Story 里面继续写？
 
 ~~~text
-branch_policy = open | closed
+open
+closed
 ~~~
 
-## open
+open：
 
-Active Member 可以从公开节点创建 community route。
+- Active Member 可以创建 community route；
+- 可以继续从其他人的 community route 往下写。
 
-## closed
+closed：
 
-只有 owner 继续写 Canon。
+- 仍可阅读已有 community routes；
+- 不允许新增 community route。
 
-普通用户仍可阅读，但不再看到“从这里续写”。
+## 7.2 derivation_policy
 
-关闭后：
+回答：
 
-> **已有社区路线继续存在，只禁止新的续写。**
+> 别人能不能把这里的剧情带出去，开启一个独立 Variant Story？
 
-## 为什么现在不做 review
+~~~text
+open
+closed
+~~~
+
+open：
+
+- Reader 出现“开启另一个世界”；
+- Active Member 可以 derive Variant Story。
+
+closed：
+
+- 不显示衍生入口；
+- API 直接拒绝 derive。
+
+这两个开关必须独立。
+
+例如：
+
+~~~text
+branch_policy = open
+derivation_policy = closed
+
+→ 欢迎大家在本世界续写
+→ 但不允许把它衍生成独立世界
+~~~
+
+也可以：
+
+~~~text
+branch_policy = closed
+derivation_policy = open
+
+→ 不接受本世界 UGC
+→ 但允许别人基于某个节点开启独立变体
+~~~
+
+## 7.3 为什么现在不做 review / licensed
 
 未来可以扩展：
 
@@ -405,18 +610,12 @@ Active Member 可以从公开节点创建 community route。
 open
 review
 closed
+licensed
 ~~~
 
-但 review 会引入：
+但 review / licensed 会引入审核、通知、授权记录和更复杂的版权语义。
 
-- pending community route；
-- Creator 审核队列；
-- 通过 / 拒绝；
-- pending 内容可见性；
-- 通知；
-- descendants 处理。
-
-这是另一套状态机，v0.11 暂不做。
+v0.11 只实现 open / closed。
 
 ---
 
@@ -462,22 +661,48 @@ CREATE TABLE creator_applications (
 
 ## 8.3 stories 新字段
 
+建议新增：
+
 ~~~sql
 ALTER TABLE stories ADD COLUMN status TEXT NOT NULL DEFAULT 'draft';
 ALTER TABLE stories ADD COLUMN branch_policy TEXT NOT NULL DEFAULT 'open';
+ALTER TABLE stories ADD COLUMN derivation_policy TEXT NOT NULL DEFAULT 'open';
+
+ALTER TABLE stories ADD COLUMN derivation_kind TEXT NOT NULL DEFAULT 'original';
+ALTER TABLE stories ADD COLUMN forked_from_story_id TEXT REFERENCES stories(id) ON DELETE RESTRICT;
+ALTER TABLE stories ADD COLUMN forked_from_node_id TEXT REFERENCES nodes(id) ON DELETE RESTRICT;
+ALTER TABLE stories ADD COLUMN origin_story_id TEXT REFERENCES stories(id) ON DELETE RESTRICT;
+ALTER TABLE stories ADD COLUMN derivation_depth INTEGER NOT NULL DEFAULT 0;
 ~~~
 
-但是现有在线数据迁移时：
+fresh Story 创建规则：
 
 ~~~text
-已有 stories
-→ status = published
+Original:
+  derivation_kind = original
+  forked_from_story_id = null
+  forked_from_node_id = null
+  origin_story_id = self.id
+  derivation_depth = 0
 
-新创建 stories
-→ status = draft
+Variant:
+  derivation_kind = variant
+  forked_from_story_id = source Story
+  forked_from_node_id = source Node
+  origin_story_id = source.origin_story_id
+  derivation_depth = source.derivation_depth + 1
 ~~~
 
-迁移不能把当前已有 Story 全部变成草稿。
+现有在线 Story migration：
+
+~~~text
+status = published
+derivation_kind = original
+origin_story_id = self.id
+derivation_depth = 0
+~~~
+
+Node ids / provenance 不变。
 
 ---
 
@@ -502,10 +727,14 @@ CreatorRepository
   update_application_status
 
 StoryRepository
-  list_creator_stories
+  list_owned_stories
   update_story_metadata
   update_story_status
   update_branch_policy
+  update_derivation_policy
+  insert_original_story
+  insert_variant_story
+  get_story_lineage
 ~~~
 
 CreatorRepository 是否独立文件按体量决定，不为了名字强拆。
@@ -521,11 +750,14 @@ CreatorRepository 是否独立文件按体量决定，不为了名字强拆。
 
 StoryService 增加：
 
-- create draft story；
-- update story；
+- create original draft；
+- derive variant draft；
+- update owned story；
 - publish story；
 - archive story；
-- branch policy enforcement。
+- branch policy enforcement；
+- derivation policy enforcement；
+- Story lineage validation。
 
 “是不是 Creator”是业务规则，不写进 Repository。
 
@@ -550,12 +782,25 @@ GET  /api/v1/creator/applications/me
 Story authoring：
 
 ~~~http
-GET   /api/v1/creator/stories
+GET   /api/v1/studio/stories
 POST  /api/v1/stories
+POST  /api/v1/stories/{story_id}/derive
 PATCH /api/v1/stories/{story_id}
 POST  /api/v1/stories/{story_id}/publish
 POST  /api/v1/stories/{story_id}/archive
 PATCH /api/v1/stories/{story_id}/branch-policy
+PATCH /api/v1/stories/{story_id}/derivation-policy
+GET   /api/v1/stories/{story_id}/lineage
+~~~
+
+语义：
+
+~~~text
+POST /stories
+→ Creator only，创建 Original draft
+
+POST /stories/{story_id}/derive
+→ Active Member，基于 source node 创建 Variant draft
 ~~~
 
 现有：
@@ -568,23 +813,27 @@ POST /api/v1/stories/{story_id}/nodes
 
 ---
 
-# 10. create_story 权限改造
+# 10. Story 创建 API 必须拆成 Original 与 Variant
 
-当前：
+## 10.1 Original
 
-~~~text
-verified user
-→ POST /stories
-→ create
+~~~http
+POST /api/v1/stories
 ~~~
 
-改成：
+要求：
 
 ~~~text
-active verified user
-+ can_create_story
-+ active creator_grant
-→ create draft Story
+active verified account
+AND can_create_original_story
+AND active Creator grant
+~~~
+
+创建：
+
+~~~text
+derivation_kind = original
+status = draft
 ~~~
 
 失败：
@@ -593,7 +842,48 @@ active verified user
 403 CREATOR_REQUIRED
 ~~~
 
-前端隐藏按钮不是权限控制，后端必须拒绝直接构造的请求。
+## 10.2 Variant
+
+~~~http
+POST /api/v1/stories/{source_story_id}/derive
+~~~
+
+请求至少包含：
+
+~~~json
+{
+  "source_node_id": "node-...",
+  "title": "没有驶来的列车",
+  "subtitle": "...",
+  "description": "...",
+  "tags": []
+}
+~~~
+
+要求：
+
+~~~text
+active verified Member
+AND can_derive_story
+AND source Story.status = published
+AND source Story.derivation_policy = open
+AND source node 对当前用户可见
+AND source node belongs to source Story
+~~~
+
+创建后：
+
+~~~text
+owner_id = actor
+status = draft
+derivation_kind = variant
+forked_from_story_id = source_story_id
+forked_from_node_id = source_node_id
+origin_story_id = source.origin_story_id
+derivation_depth = source.derivation_depth + 1
+~~~
+
+前端和后端都不能把“derive”误实现成复制所有 source nodes。
 
 ---
 
@@ -601,16 +891,27 @@ active verified user
 
 ## kind = canon
 
-要求：
+共同要求：
 
 ~~~text
-active account
-AND creator grant
-AND story.owner_id == actor_id
+actor == story.owner_id
 AND story.status != archived
 ~~~
 
-draft Story 允许 owner 写 Canon。
+如果 Story 是 original：
+
+~~~text
+actor 还必须拥有 active Creator grant
+~~~
+
+如果 Story 是 variant：
+
+~~~text
+owner 可以维护自己的 Canon
+不要求 Creator grant
+~~~
+
+这正是“Member 可以把一个分支发展成自己的新世界”的关键。
 
 ## kind = community
 
@@ -622,9 +923,15 @@ AND story.status == published
 AND story.branch_policy == open
 ~~~
 
-不要求 Creator。
+不要求 Creator，也不要求 Story owner。
 
-closed 时返回：
+用户可以：
+
+- 从 Canon 续写；
+- 从别人的 community route 继续写；
+- 发布自己的 community route。
+
+closed 时：
 
 ~~~text
 403 COMMUNITY_BRANCHING_CLOSED
@@ -638,13 +945,40 @@ closed 时返回：
 
 # 12. 前端信息架构
 
-普通 Reader 主导航保持简单：
+Reader 和 Studio 仍然分开，但 Studio 的访问者应定义为：
+
+> **Story Owner，而不是 Creator。**
+
+Creator 拥有 Original Story；普通 Member 也可能拥有自己衍生的 Variant Story。
+
+## Reader
+
+普通用户在 Story / Node 页面拥有两个不同创作动作：
 
 ~~~text
-BranchVerse     发现故事                         登录 / 头像
+[从这里续写]
+→ 留在当前 Story
+→ 创建 community route
+
+[开启另一个世界]
+→ 创建独立 Variant Story
+→ 当前用户成为新 Story owner
 ~~~
 
+第二个按钮只有在：
+
+~~~text
+active account
+AND derivation_policy = open
+~~~
+
+时出现。
+
+产品 UI 不使用 fork 一词。
+
 ## Member 头像菜单
+
+没有拥有 Story：
 
 ~~~text
 我的账号
@@ -652,7 +986,14 @@ BranchVerse     发现故事                         登录 / 头像
 退出
 ~~~
 
-公开申请未开放时，“申请成为创作者”可以隐藏。
+已经拥有 Variant Story：
+
+~~~text
+我的故事
+我的账号
+申请成为创作者
+退出
+~~~
 
 ## Creator 头像菜单
 
@@ -662,7 +1003,11 @@ BranchVerse     发现故事                         登录 / 头像
 退出
 ~~~
 
-不要把 Studio 功能塞进 Reader 首页。
+“创作中心 / 我的故事”可以最终指向同一个 /studio，只是 CTA 不同：
+
+- Creator 看得到“+ 创建原创故事”；
+- 普通 Variant owner 看不到；
+- 两者都能管理自己拥有的 Story。
 
 ---
 
@@ -756,7 +1101,7 @@ can_create_story = true
 /studio
 ~~~
 
-只对 Creator 开放。
+对拥有至少一个 Story 的 owner 开放；Creator 即使还没有 Story，也可以进入并创建 Original Story。
 
 界面：
 
@@ -779,21 +1124,31 @@ can_create_story = true
 └─────────────────────────────┘
 ~~~
 
-第一阶段只展示 Creator 自己的 Story。
+第一阶段只展示当前用户自己拥有的 Story，包括 Original 和 Variant。
 
 不要做复杂 analytics dashboard。
 
 ---
 
-# 16. 创建新 Story：两步即可
+# 16. Original 与 Variant 的创建入口
 
-路由：
+Creator 从零创建 Original：
 
 ~~~text
 /studio/new
 ~~~
 
-## Step 1：创建 Story Shell
+Member 从 Reader 衍生 Variant：
+
+~~~text
+/story/:storyId/:nodeId
+→ [开启另一个世界]
+→ /studio/derive?story=...&node=...
+~~~
+
+两种入口最终都创建 draft Story，然后进入同一个 Story Studio。
+
+## Original Step 1：创建 Story Shell
 
 ~~~text
 创建新的故事世界
@@ -810,7 +1165,11 @@ can_create_story = true
 类型
 [悬疑] [情感] [+ ...]
 
-允许读者从你的故事继续创作吗？
+允许读者在你的世界里继续创作吗？
+● 允许
+○ 暂不允许
+
+允许别人从你的剧情开启独立变体世界吗？
 ● 允许
 ○ 暂不允许
 
@@ -848,6 +1207,51 @@ root_node_id = null
 ~~~
 
 不要要求 Creator 一次写完整个故事。
+
+---
+
+## Variant：从当前剧情开启另一个世界
+
+Reader 中点击：
+
+~~~text
+[开启另一个世界]
+~~~
+
+进入：
+
+~~~text
+基于「她没有登上列车」开启另一个世界
+
+新故事名称
+[没有驶来的列车]
+
+一句话介绍
+[如果那晚所有列车都停止运行……]
+
+故事简介
+[................................]
+
+这个新世界是否允许其他人续写？
+● 允许
+○ 暂不允许
+
+是否允许它继续产生新的变体世界？
+● 允许
+○ 暂不允许
+
+[创建变体并开始写]
+~~~
+
+页面必须显示来源：
+
+~~~text
+衍生自《雨夜列车》
+起点：「她没有登上列车」
+原作者 @xxx
+~~~
+
+创建后进入同一个 /studio/story/:storyId。
 
 ---
 
@@ -915,16 +1319,21 @@ root_node_id = null
 
 ## 社区设置
 
-第一版只有：
+第一版有两个独立开关：
 
 ~~~text
 允许社区续写
+[开 / 关]
+
+允许衍生新世界
 [开 / 关]
 ~~~
 
 说明：
 
-> 开启后，已验证用户可以从公开剧情节点创建自己的社区路线。关闭不会删除已经存在的社区路线，只停止新的续写。
+> “社区续写”控制别人在当前 Story 内写 community route；“衍生新世界”控制别人能否从这里创建独立 Variant Story。
+
+关闭任何开关都不删除已经存在的历史内容，只阻止新的创建。
 
 ---
 
@@ -985,12 +1394,12 @@ published 后 Creator 仍可新增 Canon node。
 
 核心规则：
 
-> Creator grant 决定“能否创建新的 Story”；owner_id 决定“能否管理这个 Story”。
+> Creator grant 决定“能否从零创建 Original Story”；owner_id 决定“能否管理这个 Story”。
 
 如果 Creator 资格被撤销：
 
 - 已发布 Story 不自动删除；
-- 不再能创建新 Story；
+- 不再能从零创建新的 Original Story；
 - 已有 Story 保持可读；
 - 暂停新增 Canon；
 - 普通 community 能力按 Member 规则保留。
@@ -1043,9 +1452,11 @@ Creator 侧只埋真正能回答产品问题的事件：
 ~~~text
 creator_application_submit
 story_draft_created
+variant_story_created
 canon_node_created
 story_publish
 branch_policy_changed
+derivation_policy_changed
 ~~~
 
 不要记录编辑器每次按键。
@@ -1056,7 +1467,9 @@ branch_policy_changed
 - create Story 后有多少写出 root；
 - draft → published 转化；
 - published Story 是否有人读；
-- 是否产生 community branch。
+- 是否产生 community branch；
+- 哪些 node 最容易被提升成 Variant Story；
+- Variant Story 是否继续产生下一代 Variant。
 
 Creator 漏斗：
 
@@ -1104,13 +1517,13 @@ GET  /api/v1/creator/applications/me
 - 没有 active Creator grant；
 - 没有 pending application。
 
-## Creator Story list
+## Owned Story list
 
 ~~~http
-GET /api/v1/creator/stories
+GET /api/v1/studio/stories
 ~~~
 
-返回自己拥有的 draft / published / archived Story。
+返回当前账号拥有的 draft / published / archived Story，不要求账号本身是 Creator。
 
 ## Story mutation
 
@@ -1240,6 +1653,19 @@ POST /stories
 - approved 产生 grant；
 - rejected 不产生 grant。
 
+## Story derivation
+
+- Active Member 可以从 derivation_policy=open 的公开 node 创建 Variant；
+- Member 不需要 Creator grant；
+- Variant owner 能写自己的 Canon；
+- Variant 永久记录 source Story / source Node；
+- Variant origin_story_id 正确继承；
+- derivation_depth 正确 +1；
+- derivation_policy=closed 时拒绝；
+- source node 不可见时拒绝；
+- 不复制 source Story 的全部 nodes；
+- Story lineage 可从多级 Variant 追溯到 Original。
+
 ## Story lifecycle
 
 - create -> draft；
@@ -1270,7 +1696,7 @@ POST /stories
 ## Migration
 
 - fresh database 结构正确；
-- upgraded 当前数据库把既有 stories 标为 published；
+- upgraded 当前数据库把既有 stories 标为 published + original，并令 origin_story_id 指向自身；
 - node ids / provenance / users 不变；
 - migration backup 通过；
 - schema parity 测试继续绿色。
@@ -1279,24 +1705,33 @@ POST /stories
 
 # 30. 实施 Slice
 
-## Slice 1 — Creator grant capability
+## Slice 1 — Capability split
 
 - creator_grants；
-- Repository lookup；
-- capabilities.can_create_story；
+- can_publish_route；
+- can_derive_story；
+- can_create_original_story；
 - CLI grant/revoke；
 - tests。
 
 行为变化：
 
-> POST /stories 开始要求 Creator。
+~~~text
+POST /stories
+→ Creator only
 
-第一批 Creator 用 CLI 邀请。
+POST /stories/{story}/derive
+→ Active Member
+~~~
+
+第一批 Original Creator 用 CLI 邀请。
 
 ## Slice 2 — Story lifecycle
 
 - stories.status；
 - stories.branch_policy；
+- stories.derivation_policy；
+- Story-level provenance fields；
 - migration；
 - existing stories -> published；
 - new Story -> draft；
@@ -1304,20 +1739,23 @@ POST /stories
 - publish endpoint；
 - lifecycle tests。
 
-## Slice 3 — Studio API
+## Slice 3 — Story derivation + Studio API
 
-- creator story list；
+- derive Variant endpoint；
+- Story lineage endpoint；
+- owned story list；
 - metadata PATCH；
 - publish/archive；
-- branch policy；
-- Canon permission 收紧。
+- branch + derivation policy；
+- Original / Variant Canon permission。
 
 ## Slice 4 — Studio 前端
 
 - /studio；
 - /studio/new；
 - /studio/story/:id；
-- Story shell；
+- /studio/derive；
+- Original / Variant Story shell；
 - Canon tree；
 - metadata；
 - Preview；
@@ -1378,7 +1816,11 @@ POST /stories
 
 第一阶段完成标准：
 
-- [ ] 普通 Member 无法创建 Story；
+- [ ] 普通 Member 无法从零创建 Original Story；
+- [ ] Active Member 可以从允许衍生的路线创建 Variant Story；
+- [ ] Member 创建 Variant 后成为该 Story owner；
+- [ ] Variant Story 可以拥有独立 Canon 和 community routes；
+- [ ] Story lineage 可以跨多代 Variant 追溯到 Original；
 - [ ] Creator grant 可通过 CLI 安全授予 / 撤销；
 - [ ] Creator capability 由服务端返回；
 - [ ] Creator 可以进入 /studio；
@@ -1388,7 +1830,8 @@ POST /stories
 - [ ] 其他用户不能修改该 Story 的 Canon；
 - [ ] Story 无 root 时不能发布；
 - [ ] 发布后进入公开阅读闭环；
-- [ ] Creator 可以 open / close 社区续写；
+- [ ] Story owner 可以 open / close 社区续写；
+- [ ] Story owner 可以 open / close Variant 衍生；
 - [ ] closed 只阻止新增，不删除历史社区路线；
 - [ ] archived Story 不接受新内容；
 - [ ] 现有 Story migration 后保持 published；
@@ -1403,44 +1846,59 @@ POST /stories
 # 33. 最终架构
 
 ~~~text
-                         BranchVerse
-                             │
-             ┌───────────────┴────────────────┐
-             │                                │
-          Reader                           Studio
-             │                                │
-     Guest / Member                       Creator
-             │                                │
-   read / choose / continue          create Story / Canon
-             │                                │
-             └───────────────┬────────────────┘
-                             │
-                         Story Graph
-                             │
-          ┌──────────────────┴──────────────────┐
-          │                                     │
-        Canon                               Community
-    owned by Creator                    authored by Members
-          │                                     │
-          └──────────────────┬──────────────────┘
-                             │
-                      provenance graph
-                             │
-                         analytics
+                              BranchVerse
+                                  │
+                  ┌───────────────┴────────────────┐
+                  │                                │
+               Reader                           Studio
+                  │                                │
+          Guest / Member                    Story Owner
+                  │                                │
+       read / choose / branch          maintain owned Story Canon
+                  │                                │
+                  └──────────────┬─────────────────┘
+                                 │
+                           Story Graph Layer
+                                 │
+               ┌─────────────────┴─────────────────┐
+               │                                   │
+        Original Story                       Variant Story
+        Creator-created                   Member/Creator-derived
+               │                                   │
+               └────────────── Story lineage ──────┘
+                                 │
+                           Node Graph Layer
+                                 │
+                   ┌─────────────┴─────────────┐
+                   │                           │
+                 Canon                     Community
+              owner-managed              Member-authored
+                   │                           │
+                   └──────── provenance ───────┘
+                                 │
+                             analytics
 ~~~
 
 权限层：
 
 ~~~text
 Account
-  ├── account_state / capabilities
-  └── CreatorGrant (optional)
+  ├── can_publish_route
+  ├── can_derive_story
+  └── can_create_original_story
 
 CreatorGrant
-  └── permits creation of new Story
+  └── permits creation of Original Story only
 
 Story.owner_id
-  └── controls that Story
+  └── controls that Story, whether Original or Variant
+
+Story derivation provenance
+  ├── derivation_kind
+  ├── forked_from_story_id
+  ├── forked_from_node_id
+  ├── origin_story_id
+  └── derivation_depth
 
 Story.status
   └── draft / published / archived
@@ -1448,20 +1906,31 @@ Story.status
 Story.branch_policy
   └── open / closed
 
+Story.derivation_policy
+  └── open / closed
+
 Node.kind
   └── canon / community / personal
 ~~~
 
-未来真正需要“一个世界包含多部作品”时，在 Story 上方增加 Universe；Story Graph 以下无需推倒。
+最终系统不是只有一棵分支树，而是两层图叠加：
+
+~~~text
+Story Derivation Graph
+        +
+Node Narrative Graph
+~~~
+
+未来真正出现“一个共享世界观下有多部平级作品”的需求时，再在 Story 上方增加 Universe；下面两层无需推倒。
 
 ---
 
 ## 最终产品原则
 
-> **普通用户扩展故事；Creator 创建世界。**
+> **普通用户既能扩展故事，也能把一条可能性发展成自己的变体世界；Creator 额外负责点燃全新的原创世界。**
 
-Creator 的价值不是特殊徽章，而是获得“创建新的叙事根节点和维护官方 Canon”的责任与能力。
+Creator 的价值不是特殊徽章，而是获得“从零创建 Original Story”的资格。任何 Story owner——包括普通 Member 创建的 Variant owner——都可以维护自己世界的 Canon。
 
 BranchVerse 这一阶段要证明的不是“能不能做一个复杂创作者后台”，而是：
 
-> **一个 Creator 创建的世界，是否真的会吸引其他人进入、选择，并留下自己的分支。**
+> **一个世界能否吸引别人进入、选择、续写；其中某些分支又能否进一步成长成新的世界。**
