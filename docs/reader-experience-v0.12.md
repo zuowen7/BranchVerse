@@ -612,7 +612,7 @@ GET /api/v1/stories/{story_id}/reader/{node_id}?ranking=hot&mode=interactive
 
 返回 story、node、choices、node lineage、playback、permissions。
 
-playback 至少包含 default_next_node_id / has_more；permissions 至少包含 can_continue / can_derive。
+playback 至少包含服务端解析后的 `next_node_id / has_more / ambiguity`；permissions 至少包含 can_continue / can_derive。前端不依赖底层究竟是 parent_id、临时 default successor 字段还是未来 Transition。
 
 Immersive 使用同一 endpoint 的 mode=immersive，可以省略不必要的 community ranking 数据。
 
@@ -668,13 +668,33 @@ GET /api/v1/stories/{story_id}/search?q=站台&limit=20
 
 除 Creator/Variant 文档规划的 Story provenance 外，本规划只建议少量增量。
 
-## 16.1 default_next_node_id
+## 16.1 Canon successor：先定义领域语义，再决定存储
 
-为了让官方 Canon 有确定连续播放路径，可考虑 nodes.default_next_node_id。
+Narrative Player 需要的是：
 
-规则：同 Story 直接 child、owner 才能设置、child 必须 canon、不能形成环、删除相关 node 前处理引用。
+~~~text
+resolve_default_successor(story_id, node_id)
+→ unique next node
+→ none
+→ ambiguous
+~~~
 
-如果数据审计证明“每个 Canon node 最多一个 Canon child”始终成立，可以先推导，不立即加字段。
+而不是要求 UI 直接读取某个数据库字段。
+
+实施 Slice 0 先审计现有 Canon：
+
+- 若每个非 ending Canon node 最多一个 Canon child：直接推导，不加字段；
+- 若存在多个 Canon child：再增加最小显式 default-successor 存储。
+
+如果 v0.12 需要临时落在 Node 上，可以使用 nullable `default_next_node_id`，但它必须只由 NarrativeService 解释，并满足：
+
+- 同 Story；
+- 直接 child；
+- Canon；
+- owner 才能设置；
+- 不形成非法 topology。
+
+未来 first-class Transition 出现时，把 default 迁移到 Transition，而 Player API 继续只暴露解析后的 `next_node_id`，避免前端跟数据库一起迁移。
 
 ## 16.2 Search FTS
 
@@ -846,7 +866,7 @@ ImmersiveControls、Canon playback、route playback、UI chrome hide/show、mode
 
 ## Slice 3 — Search
 
-SQLite FTS5 migration、rebuild script、SearchService、global/story API、SearchView、StoryScopedSearch。
+SQLite FTS5/trigram capability test + migration（或小数据量安全 fallback）、rebuild script、SearchService、global/story API、SearchView、StoryScopedSearch。
 
 Search 工程风险比图谱低，先做。
 
