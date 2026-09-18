@@ -814,92 +814,628 @@ GET /stories/{story_id}/reader/{node_id}
 
 ---
 
-# 16. 用户行为数据：现在开始认真收
+# 16. 数据闭环：现在必须开始埋点
 
-如果以后要训练自己的叙事模型，最有价值的资产不是“AI 自动生成了多少文字”，而是：
+v0.11 需要埋点，但目的不是做一套“数据平台”，而是让第一轮真人测试不再只靠主观感觉。
 
-> 人在什么剧情上下文中做了什么选择。
+这里先区分三个概念：
 
-当前已经有：
+~~~text
+产品埋点 Product Analytics
+→ 回答：用户有没有读、选、回看、续写、发布？
+
+运行日志 Logs
+→ 回答：某次请求为什么失败？某封邮件为什么没发出去？
+
+线上监控 Monitoring / Alerting
+→ 回答：服务现在是不是坏了？要不要立刻处理？
+~~~
+
+三者不能混在一张 events 表里，也不应该为了“实时大屏”引入复杂基础设施。
+
+---
+
+## 16.1 这一阶段的数据问题
+
+v0.11 只需要回答五个问题：
+
+1. 用户打开故事后，会不会真的继续读？
+2. 到选择点后，会不会做选择？
+3. 做完一个选择后，会不会主动探索第二条路线？
+4. 哪些节点最容易让用户产生“我想续写”的冲动？
+5. 点了“从这里续写”的人，最后有多少真的发布？
+
+这些问题直接决定 BranchVerse 的文本玩法是否成立。
+
+DAU、MAU、复杂留存、用户画像、推荐特征，在样本很小的时候都不是当前重点。
+
+---
+
+## 16.2 v0.11 必须记录的事件
+
+现有事件已经有：
 
 - play；
 - complete；
 - branch_open；
 - branch_publish（服务端）。
 
-v0.11 建议补最少一项：
+v0.11 增加：
+
+### story_open
+
+用户真正进入一个故事时记录一次。
+
+用途：
 
 ~~~text
+首页曝光 → story_open
+~~~
+
+如果 v0.11 不记录首页曝光，就先只把 story_open 当阅读漏斗起点，不必为了完整漏斗新增 impression 系统。
+
+### choice_select
+
+用户点击一个已有剧情选择时记录。
+
+推荐仍使用现有 events 表：
+
+~~~text
+event_type = choice_select
+story_id   = 当前 story
+node_id    = 被选择的目标 node
+session_id = 当前匿名阅读 session
+~~~
+
+不必为 from_node_id 立即加数据库字段，因为目标 node 的 parent_id 就是这次选择发生的位置，可以在分析时从 narrative graph 推回来源。
+
+### route_backtrack
+
+用户主动返回上一个节点或重新探索路线时记录。
+
+用途：
+
+> 区分“用户读完就走”和“用户开始主动探索故事图”。
+
+如果第一版实现成本明显增加，可以延后；choice_select + 同 session 的节点序列已经能近似推导一部分回溯行为。
+
+### draft_started
+
+用户第一次真正开始输入续写正文时记录一次。
+
+不要每次键盘输入都记录。
+
+### publish_attempt / publish_success
+
+publish_success 可以继续由现有 branch_publish 代表。
+
+是否增加 publish_attempt 取决于前端能否稳定区分：
+
+- 用户点了发布；
+- 因 auth/verification 被打断；
+- 真正向服务器发起 publication。
+
+若加入，只记录状态和错误类别，不记录正文。
+
+---
+
+## 16.3 不要埋什么
+
+Analytics 中禁止记录：
+
+- 密码；
+- session cookie；
+- 邮箱验证 token；
+- password reset token；
+- 完整邮箱；
+- 用户输入的故事正文；
+- composer draft；
+- GeeTest token；
+- HTTP Authorization/Cookie header；
+- 原始异常堆栈。
+
+故事正文已经作为产品内容存在于 nodes 表，不需要再复制一份进 analytics。
+
+未来做 AI 训练数据时，应另建明确的数据导出/数据集构建流程，而不是直接把 analytics 表当训练集。
+
+---
+
+## 16.4 Session 与匿名用户
+
+匿名阅读也必须能形成完整漏斗。
+
+沿用当前浏览器侧 sessionId：
+
+~~~text
+anonymous session
+    ↓
+story_open
+    ↓
+play
+    ↓
 choice_select
+    ↓
+branch_open
 ~~~
 
-记录：
+如果用户后来登录：
 
-~~~json
-{
-  "story_id": "...",
-  "from_node_id": "...",
-  "to_node_id": "...",
-  "session_id": "..."
-}
-~~~
+- 后续事件可以同时带 user_id；
+- 不必强行把之前所有匿名行为 retroactively 绑定到账号；
+- v0.11 先按 session 观察行为即可。
 
-它回答：
-
-> 在一个选择点，用户真正选了哪一条。
+避免为了“跨设备用户画像”增加复杂 fingerprinting。
 
 ---
 
-## 16.1 第一阶段真正关心的指标
+## 16.5 第一阶段真正看哪些指标
 
-不要优先做 DAU dashboard。
+### 阅读漏斗
 
-先看：
+~~~text
+story_open
+    ↓
+first choice_select
+    ↓
+second choice_select
+    ↓
+complete
+~~~
 
-### Reader
+关注：
 
-- story open → 第一个选择点到达率；
-- 每个选择点的路线选择分布；
+- story_open → 首次 choice_select 转化率；
+- 平均每 session 选择次数；
 - route completion rate；
-- 每个 session 探索多少不同路线；
-- 是否回到分支点重新选择。
+- 中途退出最多发生在哪些 node。
 
-### Creator
+### 路线探索
 
-- branch_open / create click rate；
-- create → started writing；
-- started → publish；
-- 哪些 node 最容易触发创作；
-- 发布后的路线被多少人继续阅读。
+关注：
 
-未来 narrative preference model 的数据基础，就是这些事件和故事图的组合。
+- 单 session 访问不同 node 数；
+- 单 session 访问不同 ending 数；
+- 是否在同一个分支点尝试多个 child；
+- 完成一条路线以后是否继续探索。
+
+最关键的早期信号之一：
+
+> **用户是否会自发打开第二条路线。**
+
+### 创作漏斗
+
+~~~text
+branch_open
+    ↓
+draft_started
+    ↓
+publish_attempt
+    ↓
+branch_publish
+~~~
+
+关注：
+
+- node view → branch_open；
+- branch_open → draft_started；
+- draft_started → publish；
+- 哪些 node 的创作转化最高。
+
+### 账号阻塞漏斗
+
+v0.10 完成后补：
+
+~~~text
+publish intent
+    ↓
+register
+    ↓
+verification-pending
+    ↓
+verified
+    ↓
+publish success
+~~~
+
+如果大量用户死在 verification-pending，就说明账号链路仍然在杀创作转化。
 
 ---
 
-# 17. 不要把 analytics 做成监控平台
+## 16.6 事件必须有稳定语义
 
-v0.11 只存原始结构化事件。
+同一个 event type 以后不能今天表示“按钮点击”，明天又表示“接口成功”。
 
-先通过：
+每个事件在代码旁边或单独文档明确：
 
-- SQLite 查询；
-- 简单脚本；
-- 必要时导出 CSV；
+~~~text
+事件名
+触发时机
+最多触发几次
+匿名是否允许
+node_id 表示什么
+失败是否记录
+~~~
 
-做分析。
+例如：
 
-不要现在引入：
+~~~text
+branch_open
+触发：用户真正打开续写编辑器
+不是：按钮在页面上出现
+不是：鼠标经过按钮
+~~~
 
+这样以后数据才可比较。
+
+---
+
+# 17. Analytics 的实现方式：保持极简
+
+## 17.1 继续用当前 events 表
+
+第一批 5–20 个测试用户，没有理由引入第三方 analytics 平台或数据仓库。
+
+继续使用 SQLite 的 events 表即可。
+
+需要的分析方式：
+
+~~~text
+SQLite query
+→ Python analysis script
+→ CSV / Markdown summary
+~~~
+
+建议新增：
+
+~~~text
+server/scripts/product_metrics.py
+~~~
+
+输出至少：
+
+- unique sessions；
+- story opens；
+- choice selections；
+- completion rate；
+- average choices per session；
+- branch_open count；
+- published branches；
+- branch_open → publish conversion；
+- top branch-triggering nodes。
+
+第一阶段跑一次命令就能看到结果即可。
+
+---
+
+## 17.2 暂时不做实时产品 dashboard
+
+产品 analytics **不需要秒级实时**。
+
+真人测试阶段：
+
+- 测试结束后跑一次；
+- 每天跑一次；
+- 每批用户后跑一次；
+
+都足够。
+
+不要现在做：
+
+- 实时 DAU 面板；
 - ClickHouse；
 - Kafka；
-- Mixpanel clone；
-- 自建数据仓库。
+- Redis Streams；
+- 自建 Mixpanel；
+- 独立数据仓库；
+- BI 平台。
 
-等真实数据量证明需要再说。
+真正有几十、几百日活以后，再决定是否把产品事件发送到专门 analytics 系统。
 
 ---
 
-# 18. 后端内容权限
+## 17.3 未来训练叙事模型时的数据价值
+
+未来真正有价值的是这种样本：
+
+~~~text
+故事上下文
++ 当前 node
++ 可选 routes
++ 用户实际选择
++ 是否继续阅读
++ 是否回退
++ 是否触发续写
++ 续写最终是否被其他用户选择
+~~~
+
+它能用于：
+
+- narrative ranking；
+- branch preference；
+- continuation quality evaluation；
+- 用户选择预测；
+- 后续生成模型 preference tuning。
+
+所以现在最重要的是**事件语义稳定、故事图关系稳定、时间顺序可信**，而不是数据规模看起来很大。
+
+---
+
+# 22. 线上监测：这个需要接近实时
+
+产品埋点可以一天后看，线上事故不能。
+
+v0.11 对外测试以后至少需要监测：
+
+~~~text
+服务健康
+请求错误
+请求延迟
+Railway 重启
+Volume 空间
+SQLite 备份
+邮件发送
+~~~
+
+---
+
+## 18.1 第一层：服务存活
+
+现有：
+
+~~~text
+GET /health
+~~~
+
+继续保留。
+
+外部监测至少定时访问这个地址。
+
+告警条件建议：
+
+- 连续 2–3 次失败；
+- 或持续数分钟不可用。
+
+不要因为一次瞬时失败就疯狂报警。
+
+---
+
+## 18.2 第二层：HTTP 错误与延迟
+
+后端增加结构化请求日志，至少包含：
+
+~~~text
+request_id
+method
+route template
+status_code
+duration_ms
+timestamp
+~~~
+
+不要把完整 query string 无脑写日志。
+
+尤其：
+
+~~~text
+verify-email?token=...
+reset-password?token=...
+~~~
+
+日志必须避免把敏感 token 原样记录下来。
+
+第一阶段重点观察：
+
+- 5xx；
+- reader endpoint latency；
+- auth failures 的类别；
+- publication failures；
+- mail failures。
+
+建议告警不是按单次 500，而是按一个短窗口的错误率。
+
+例如可从“5 分钟内有足够请求且 5xx 占比明显异常”开始，再根据真实流量调整；低流量阶段更实用的是直接关注连续 5xx 和关键接口失败。
+
+---
+
+## 18.3 第三层：关键依赖健康
+
+### 邮件
+
+邮件是当前最容易出现“网站看着正常、实际用户卡死”的依赖。
+
+至少记录：
+
+~~~text
+verification_mail_send_success
+verification_mail_send_failure
+password_reset_mail_send_success
+password_reset_mail_send_failure
+~~~
+
+这里属于 operational metrics/logs，不要混进用户行为 analytics。
+
+出现连续发送失败时应告警。
+
+### Volume
+
+至少关注：
+
+- 剩余空间；
+- 数据库文件持续异常增长；
+- Railway volume 是否仍挂载。
+
+建议在空间达到明显风险区间前报警，例如 80% 左右开始提示，而不是等写满。
+
+### Backup
+
+当前数据库每 6 小时备份一次、保留最近 8 份，但备份仍位于同一 Volume。
+
+至少监测：
+
+~~~text
+last_backup_success_at
+latest_backup_age
+backup_failure
+~~~
+
+如果超过两个正常备份周期仍没有成功备份，应视为异常。
+
+另一个阶段性任务仍然是：
+
+> 增加 off-site backup，避免整个 Railway Volume 丢失时数据库和备份一起消失。
+
+---
+
+## 18.4 第四层：应用级健康
+
+/health 只能证明进程活着，不代表核心能力都能用。
+
+不建议把所有外部服务都塞进 /health，否则 Resend 临时故障可能让 Railway 误判整个应用要重启。
+
+更合理：
+
+### liveness
+
+~~~text
+/health
+~~~
+
+只回答：
+
+> 进程和基础数据库是否可工作。
+
+### operational checks
+
+单独记录/监控：
+
+- mail send failures；
+- backup failures；
+- database write failures；
+- event ingestion failures。
+
+以后有需要再增加：
+
+~~~text
+/ready
+~~~
+
+但 v0.11 不必为了形式先做一套 Kubernetes 风格探针。
+
+---
+
+# 23. Logging：要能定位问题，但不要泄露用户数据
+
+日志建议统一为结构化日志。
+
+至少区分：
+
+~~~text
+INFO
+WARN
+ERROR
+~~~
+
+典型：
+
+### INFO
+
+- deployment/version startup；
+- migration complete；
+- backup complete；
+- mail sent；
+- publication success。
+
+### WARN
+
+- rate limit triggered；
+- bot honeypot hit；
+- invalid token；
+- publication conflict；
+- near-full disk（如果应用能获取）。
+
+### ERROR
+
+- mail provider unreachable；
+- backup failed；
+- database operation failed；
+- unexpected 5xx；
+- bot provider degraded/fail-open。
+
+不要在日志中记录：
+
+- 密码；
+- cookie；
+- 原始验证 token；
+- reset token；
+- story draft；
+- 完整请求 body。
+
+给每个请求一个 request_id，前端如果遇到真正的服务端异常，未来可以显示一个短错误编号，方便从日志定位。
+
+---
+
+# 24. 第一阶段的数据与监控架构
+
+v0.11 目标架构保持简单：
+
+~~~text
+                    ┌─────────────────────┐
+Browser ───────────→│ FastAPI + SQLite    │
+                    │                     │
+                    │ stories / accounts  │
+                    │ events              │
+                    └─────────┬───────────┘
+                              │
+                 ┌────────────┴────────────┐
+                 │                         │
+          product analytics           operational logs
+                 │                         │
+        SQLite events table        Railway / app logs
+                 │                         │
+        product_metrics.py          health / alerts
+                 │
+        CSV / Markdown report
+~~~
+
+现在不要额外部署：
+
+- analytics server；
+- metrics database；
+- log aggregation cluster；
+- message queue。
+
+如果后续真实流量增长，再把这三个出口分别替换，业务代码的事件语义不需要变化。
+
+---
+
+# 25. 数据质量比数据量重要
+
+每个新增埋点必须有测试。
+
+至少验证：
+
+- 正确操作会触发一次；
+- 重复 render 不会重复触发；
+- navigation race 不会重复记 choice；
+- telemetry 失败不会阻塞阅读；
+- rate limit 仍然保护匿名 events endpoint；
+- private/personal 数据不会因为 analytics 泄露。
+
+前端事件应尽量由用户动作或成功状态驱动，而不是组件 mount 数量驱动。
+
+例：
+
+~~~text
+错误：
+ReaderView mounted → complete
+
+正确：
+真正进入 ending node 且该 session 尚未记录 → complete
+~~~
+
+---
+
+# 22. 后端内容权限
 
 v0.11 建议权限保持简单。
 
@@ -930,7 +1466,7 @@ v0.11 建议权限保持简单。
 
 ---
 
-# 19. 内容删除与修改：先做最小策略
+# 23. 内容删除与修改：先做最小策略
 
 不要在 v0.11 做复杂 version history。
 
@@ -948,7 +1484,7 @@ v0.11 建议权限保持简单。
 
 ---
 
-# 20. 前端错误处理
+# 24. 前端错误处理
 
 普通用户不应该看到：
 
@@ -984,7 +1520,7 @@ network
 
 ---
 
-# 21. Loading 与网络体验
+# 25. Loading 与网络体验
 
 Reader 是内容产品，不应该每一次选择都让整页闪“正在加载”。
 
@@ -1000,7 +1536,7 @@ Reader 聚合 endpoint 完成后，再评估是否需要预取。
 
 ---
 
-# 22. 旗舰故事比更多功能重要
+# 26. 旗舰故事比更多功能重要
 
 v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
@@ -1025,7 +1561,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-# 23. 实施顺序
+# 27. 实施顺序
 
 ## Phase 0 — v0.10 Auth
 
@@ -1114,7 +1650,27 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-## Phase 5 — 内容与第一轮用户测试
+## Phase 5 — 埋点与运行监测
+
+工作：
+
+1. 补 story_open / choice_select / draft_started；
+2. 保持 branch_open / branch_publish 语义稳定；
+3. 增加 product_metrics.py；
+4. 结构化 request log + request_id；
+5. 外部 /health 监测；
+6. 监测 mail send failure；
+7. 监测 backup age / failure；
+8. 确认 Railway Volume 空间可观察；
+9. 所有敏感 token / cookie 不进入日志。
+
+完成标准：
+
+> 第一批真人测试开始时，既能回答“用户怎么玩”，也能在站点或关键依赖坏掉时尽快知道。
+
+---
+
+## Phase 6 — 内容与第一轮用户测试
 
 工作：
 
@@ -1135,7 +1691,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-# 24. 第一轮用户测试之前，不再加什么
+# 28. 第一轮用户测试之前，不再加什么
 
 测试前禁止因为“看起来还不完整”而补：
 
@@ -1155,7 +1711,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-# 25. AI 文本生成什么时候进
+# 29. AI 文本生成什么时候进
 
 满足下面条件后，再做 v0.12 AI Draft：
 
@@ -1193,7 +1749,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-# 26. 前后端 Definition of Done
+# 30. 前后端 Definition of Done
 
 ## Frontend
 
@@ -1224,6 +1780,19 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 - [ ] Railway Volume 数据持久化验证通过；
 - [ ] CI 全绿。
 
+## Data / Operations
+
+- [ ] story_open / choice_select / branch_open / branch_publish 语义明确且有测试；
+- [ ] 匿名 session 能形成完整阅读路径；
+- [ ] product_metrics.py 能输出第一轮核心漏斗；
+- [ ] telemetry 失败不阻塞阅读；
+- [ ] /health 有外部监测；
+- [ ] 关键 5xx / mail failure / backup failure 有可发现路径；
+- [ ] 最新备份时间可检查；
+- [ ] 日志不记录 cookie、密码、邮箱验证 token、reset token 或故事草稿；
+- [ ] Railway Volume 空间可观察；
+- [ ] off-site backup 被明确记录为公开测试后的基础设施任务。
+
 ## Product
 
 - [ ] 至少 1 个完整旗舰故事；
@@ -1234,7 +1803,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-# 27. 给 Agent 的实施约束
+# 31. 给 Agent 的实施约束
 
 1. 不重写 narrative/provenance。
 2. 不把 SQLite 换掉。
@@ -1252,7 +1821,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ---
 
-# 28. 当前优先级
+# 32. 当前优先级
 
 如果只能按顺序做五件事：
 
@@ -1261,7 +1830,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 2. 把 Community Preview 变成正式 Library + Reader
 3. 做 Reader 聚合接口 + 作者公开信息
 4. 把“从这里续写”创作流程降到最低摩擦
-5. 做旗舰故事并找真人测试
+5. 补核心埋点、health/mail/backup/volume 监测，再做旗舰故事和真人测试
 ~~~
 
 在这五件完成前，继续增加未来功能的收益都低于把文本闭环跑通。
