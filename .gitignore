@@ -1,5 +1,8 @@
 node_modules/
 dist/
+# Vitest's coverage output. `npm run test:coverage` writes it, CI reads the numbers, nobody
+# commits the HTML report.
+coverage/
 .env
 .env.*
 !.env.example

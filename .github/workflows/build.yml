@@ -14,7 +14,12 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm test
+      # Lint first: it is the cheapest step and the one whose failures are the least ambiguous.
+      # Every gate below was run locally before it was added here - an unrun gate that goes red on
+      # its first appearance teaches a team to delete it, which is worse than not having it.
+      - run: npm run lint
+      # Coverage carries thresholds in vite.config.ts, measured rather than guessed.
+      - run: npm run test:coverage
       - run: npm run build
 
   api:
@@ -26,6 +31,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --upgrade pip
       - run: pip install -r server/requirements.txt
+      # Pinned to the version that was actually run against this code. A newer ruff can add rules
+      # and turn a green build red without a line changing, which is the same trap as any other
+      # gate that was configured but never executed.
+      - run: pip install ruff==0.16.5
+      - run: ruff check app tests
+        working-directory: server
       - run: PYTHONPATH=. pytest -q
         working-directory: server
 

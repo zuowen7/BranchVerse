@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import FrozenInstanceError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -145,9 +146,16 @@ def test_concurrent_attempts_admit_exactly_the_limit():
 
 
 def test_decision_is_a_plain_immutable_record():
+    """Naming the exception rather than catching bare `Exception`.
+
+    The check is that the decision cannot be mutated after the limiter has returned it, and
+    `FrozenInstanceError` says exactly that. Asserting `Exception` would also pass if the
+    assignment raised a `TypeError` from a typo, which is a different problem wearing the same
+    green tick.
+    """
     decision = RateLimitDecision(allowed=True, remaining=1, retry_after_seconds=0)
 
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         decision.allowed = False  # type: ignore[misc]
 
 

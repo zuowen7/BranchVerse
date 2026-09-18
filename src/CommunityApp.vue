@@ -13,7 +13,7 @@ const RETRY_TICK_MS = 30_000
 
 const {
   user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
-  botCheck, verifyNotice, verifying, resendState,
+  botCheck, verifyNotice, resendState,
   message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
   draft, path, queued, heldBack, flushing,
   bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,

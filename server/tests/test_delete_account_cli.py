@@ -8,7 +8,6 @@ nothing, and that it exits non-zero so a script around it notices.
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient

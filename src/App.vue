@@ -81,8 +81,6 @@ const customNodes = computed(() =>
     .filter((node) => nodeStoryId(node) === activeStoryId.value)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
 )
-const canResume = computed(() => (saved.progressByStory[activeStoryId.value]?.path.length ?? 0) > 1)
-
 const treeRows = computed(() => {
   const rows: Array<{ node: StoryNode; depth: number }> = []
   const visited = new Set<string>()
@@ -187,10 +185,6 @@ function openStory(storyId: string, resumePreferred = false) {
   screen.value = 'reader'
   persistProgress()
   window.scrollTo({ top: 0, behavior: 'smooth' })
-}
-
-function resume() {
-  openStory(activeStoryId.value, true)
 }
 
 function visit(node: StoryNode) {
