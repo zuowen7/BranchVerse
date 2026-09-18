@@ -12,4 +12,8 @@ server/data/*.db-*
 server/data/*.backup-*.sqlite3
 **/__pycache__/
 .pytest_cache/
+# pytest's own scratch space. The default lives in the OS temp directory, which the agent
+# sandbox cannot traverse, so the suite is run with --basetemp pointed here.
+.pytest-basetemp/
+.pytest-tmp/
 .workbuddy/

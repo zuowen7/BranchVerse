@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
     handle TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
     bio TEXT NOT NULL DEFAULT '',
+    email TEXT,
+    email_verified_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -31,6 +33,17 @@ CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+-- Verification links, and later password resets.
+CREATE TABLE IF NOT EXISTS email_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    email TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -89,7 +102,56 @@ CREATE INDEX IF NOT EXISTS idx_reactions_node ON reactions(node_id);
 CREATE INDEX IF NOT EXISTS idx_events_node_type ON events(node_id, event_type);
 CREATE INDEX IF NOT EXISTS idx_events_story_type ON events(story_id, event_type);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose);
+
+-- Partial on purpose: accounts that predate email registration have no address, and a plain
+-- UNIQUE would refuse the second one.
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email IS NOT NULL;
+
+-- One outstanding link per address. Consumed rows keep their history, so the same index does
+-- not grow without bound.
+CREATE UNIQUE INDEX IF NOT EXISTS email_tokens_pending_unique
+    ON email_tokens(email, purpose) WHERE used_at IS NULL;
 """
+
+
+def _create_index(
+    conn: sqlite3.Connection,
+    name: str,
+    table: str,
+    columns: str,
+    *,
+    unique: bool,
+    where: str | None = None,
+) -> None:
+    """Create an index, refusing to be silently satisfied by an unrelated one.
+
+    `CREATE INDEX IF NOT EXISTS` matches on the name alone, so a database where that name is
+    already taken by an index on other columns gets no error and no index: the migration is
+    recorded as applied while the constraint it exists to provide is absent. That failure is
+    invisible until duplicate rows appear, which is months later.
+    """
+    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)).fetchone()
+    if exists:
+        on_table = conn.execute("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)).fetchone()[0]
+        is_unique = any(row["name"] == name and row["unique"] for row in conn.execute(f"PRAGMA index_list({table})"))
+        if on_table != table or is_unique != unique:
+            raise ValueError(f"index {name} already exists on {on_table} with a different definition")
+        return
+    statement = f"CREATE{' UNIQUE' if unique else ''} INDEX IF NOT EXISTS {name} ON {table}({columns})"
+    if where:
+        statement += f" WHERE {where}"
+    conn.execute(statement)
+
+
+# The tables the v1 baseline exists to create. A database carrying them is not empty and does
+# not need (and must not receive) the baseline.
+CORE_TABLES = ("users", "auth_accounts", "sessions", "stories", "nodes", "reactions", "events")
+
+
+def _has_core_tables(conn: sqlite3.Connection) -> bool:
+    present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return set(CORE_TABLES) <= present
 
 
 class Database:
@@ -111,9 +173,24 @@ class Database:
             known = {version for version, _ in MIGRATIONS}
             if applied - known:
                 raise RuntimeError("database was created by a newer application version")
-            if applied and applied != set(range(1, max(applied) + 1)):
-                raise RuntimeError("database migration history is incomplete")
             pending = [(version, migrate) for version, migrate in MIGRATIONS if version not in applied]
+            # The baseline creates the v1 schema, so it is for an empty database. A database that
+            # already has the tables arrives from v0.5 carrying its own schema, and running the
+            # current SCHEMA over it would not be a no-op: SCHEMA moves forward with each release,
+            # so it would build today's indexes on yesterday's columns and refuse to start.
+            # Migrations, not the baseline, are what upgrade existing data.
+            baseline_ran = bool(pending) and not _has_core_tables(conn)
+            if pending and not baseline_ran:
+                pending = [(version, migrate) for version, migrate in pending if version != 1]
+            # Every pending version is recorded at the end of this run, so the history it will
+            # leave behind is known now. A whole history is 1, 2, 3 ... and a pre-baseline upgrade
+            # legitimately starts at 2, because its tables arrived with the v0.5 file and the
+            # baseline never ran. A start anywhere else, or a hole in the middle, means a migration
+            # this database needs was never applied and never will be: nothing goes back for it.
+            scheduled = applied | {version for version, _ in pending}
+            contiguous = scheduled == set(range(min(scheduled), max(scheduled) + 1))
+            if not (contiguous and min(scheduled) in (1, 2)):
+                raise RuntimeError("database migration history is incomplete")
             if pending:
                 if existed:
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -206,7 +283,41 @@ def _independent_routes(conn: sqlite3.Connection) -> None:
     """)
 
 
-MIGRATIONS = ((1, _baseline), (2, _independent_routes))
+def _email_verification(conn: sqlite3.Connection) -> None:
+    """Add an address and its verification state without touching a single existing row.
+
+    Every statement here is also in SCHEMA, which is what a fresh install runs. The two paths are
+    held together by `test_a_fresh_database_and_an_upgraded_one_end_up_identical`: a migration
+    that drifts from SCHEMA passes every fresh-database test and breaks only real deployments.
+
+    SQLite has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so the columns are checked first.
+    Without that guard this would fail on any database whose baseline already created them.
+    """
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "email" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    if "email_verified_at" not in existing:
+        conn.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS email_tokens (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            purpose TEXT NOT NULL,
+            email TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            used_at TEXT,
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose)")
+    _create_index(conn, "users_email_unique", "users", "email", unique=True, where="email IS NOT NULL")
+    _create_index(
+        conn, "email_tokens_pending_unique", "email_tokens", "email, purpose",
+        unique=True, where="used_at IS NULL",
+    )
+
+
+MIGRATIONS = ((1, _baseline), (2, _independent_routes), (3, _email_verification))
 
 
 def decode_story(row: sqlite3.Row) -> dict:

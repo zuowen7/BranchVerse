@@ -59,7 +59,7 @@ def test_empty_database_migrates_once_without_backup(tmp_path):
     database = Database(path)
     database.initialize()
     with database.connect() as conn:
-        assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [1, 2]
+        assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [1, 2, 3]
         assert conn.execute("SELECT COUNT(*) FROM publish_requests").fetchone()[0] == 0
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     before = schema_snapshot(path)
@@ -83,7 +83,9 @@ def test_concurrent_legacy_initialization_applies_migrations_and_backup_once(tmp
         for future in futures:
             future.result(timeout=20)
     with sqlite3.connect(path) as conn:
-        assert conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [(1,), (2,)]
+        # The v0.5 database already carries the v1 tables, so the baseline is skipped and only
+        # the migrations that actually changed something are recorded.
+        assert conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [(2,), (3,)]
         assert conn.execute("SELECT branch_root_node_id FROM nodes WHERE id = 'route-b'").fetchone()[0] == "route-b"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     backups = list(tmp_path.glob("concurrent.db.backup-*.sqlite3"))
@@ -99,8 +101,16 @@ def test_legacy_migration_preserves_content_identity_and_live_accounts(tmp_path,
     database.initialize()
     after = snapshot(path)
     for table in TABLES:
-        if table != "nodes":
-            assert after[table] == before[table], table
+        if table == "nodes":
+            continue
+        for previous, migrated in zip(before[table], after[table], strict=True):
+            # Every column that existed before is unchanged; a later column may have been added,
+            # and is asserted empty rather than ignored. `novel` is what this upgrade introduced.
+            assert {key: migrated[key] for key in previous} == previous, table
+            novel = set(migrated) - set(previous)
+            assert novel <= {"email", "email_verified_at"}, table
+            # An existing account has no address, and inventing one would be a lie.
+            assert all(migrated[column] is None for column in novel), table
     allowed_changes = {"branched_from_node_id", "branch_root_node_id", "branch_depth"}
     for previous, migrated in zip(before["nodes"], after["nodes"], strict=True):
         assert {key: value for key, value in previous.items() if key not in allowed_changes} == {key: value for key, value in migrated.items() if key not in allowed_changes}
