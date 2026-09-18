@@ -146,3 +146,77 @@ def test_a_missing_token_is_refused_before_any_request_is_made():
     assert verify_turnstile(None, secret=SECRET, post=post) is TurnstileOutcome.REJECTED
     assert verify_turnstile("", secret=SECRET, post=post) is TurnstileOutcome.REJECTED
     assert post.calls == []
+
+
+def test_a_whitespace_token_is_refused_without_a_request():
+    post = FakePost(FakeResponse(payload={"success": True}))
+
+    assert verify_turnstile("   \t\n ", secret=SECRET, post=post) is TurnstileOutcome.REJECTED
+    assert post.calls == []
+
+
+def test_a_bounded_timeout_is_passed():
+    """An unbounded call would hold the request open as long as Cloudflare felt like it."""
+    _, post = verify(FakeResponse(payload={"success": True}))
+
+    assert 0 < post.calls[0]["timeout"] <= 10
+
+
+# --- precedence between codes -------------------------------------------------------------
+# Cloudflare can report more than one, and the order below is the whole reason the outcomes are
+# separate: a visitor must never be told they look like a bot because our dependency broke.
+
+
+def test_internal_error_outranks_a_specific_code():
+    outcome, _ = verify(
+        FakeResponse(payload={"success": False, "error-codes": ["invalid-input-response", "internal-error"]})
+    )
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
+
+
+def test_a_spent_token_outranks_an_invalid_one():
+    outcome, _ = verify(
+        FakeResponse(payload={"success": False, "error-codes": ["invalid-input-response", "timeout-or-duplicate"]})
+    )
+
+    assert outcome is TurnstileOutcome.DUPLICATE
+
+
+def test_success_wins_even_when_codes_are_also_present():
+    outcome, _ = verify(FakeResponse(payload={"success": True, "error-codes": ["invalid-input-response"]}))
+
+    assert outcome is TurnstileOutcome.VERIFIED
+
+
+# --- malformed bodies ---------------------------------------------------------------------
+# Everything here means "we did not understand the answer", which is never a yes.
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        "timeout-or-duplicate",
+        {"timeout-or-duplicate"},
+        [123],
+        [None],
+        [],
+    ],
+)
+def test_error_codes_that_are_not_a_list_of_strings_are_a_refusal(codes):
+    outcome, _ = verify(FakeResponse(payload={"success": False, "error-codes": codes}))
+
+    assert outcome is TurnstileOutcome.REJECTED
+
+
+def test_no_error_codes_at_all_is_a_refusal():
+    outcome, _ = verify(FakeResponse(payload={"success": False}))
+
+    assert outcome is TurnstileOutcome.REJECTED
+
+
+@pytest.mark.parametrize("status", [200, 201, 204])
+def test_a_success_status_without_a_usable_body_fails_closed(status):
+    outcome, _ = verify(FakeResponse(status_code=status, payload=ValueError("empty body")))
+
+    assert outcome is TurnstileOutcome.UNAVAILABLE
