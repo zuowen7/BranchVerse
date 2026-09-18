@@ -48,21 +48,61 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t branchverse:ci .
+      # Two configurations, because the image ships `BRANCHVERSE_COOKIE_SECURE=1` and that now
+      # also asks for a confirmed address before publishing. A deployment with no mail credential
+      # is therefore refused at startup on purpose - registration would succeed, no mail would
+      # ever arrive, and every account would be permanently unable to publish. So both real
+      # options are exercised here rather than only the one that happens to boot.
       - name: Smoke test the published image
         run: |
-          docker run -d --name branchverse -p 8000:8000 \
+          smoke() {
+            local label="$1"; shift
+            docker rm -f branchverse >/dev/null 2>&1 || true
+            docker run -d --name branchverse -p 8000:8000 \
+              -e BRANCHVERSE_SESSION_SECRET=ci-only-secret-replaced-in-production \
+              "$@" branchverse:ci >/dev/null
+            for attempt in $(seq 1 30); do
+              if curl -fsS -o /dev/null http://127.0.0.1:8000/health; then break; fi
+              if [ "$attempt" -eq 30 ]; then
+                echo "::error::$label: container never became healthy"
+                docker logs branchverse
+                exit 1
+              fi
+              sleep 2
+            done
+            curl -fsS http://127.0.0.1:8000/health
+            # The static mount must survive: the built shell is served at /.
+            curl -fsS http://127.0.0.1:8000/ | grep -q 'id="app"' \
+              || { echo "::error::$label: frontend shell was not served at /"; docker logs branchverse; exit 1; }
+            echo "$label: healthy and serving the frontend shell"
+          }
+
+          # What an HTTPS deployment must provide: a way to deliver the confirmation mail.
+          smoke "with mail configured" \
+            -e BRANCHVERSE_RESEND_API_KEY=ci-not-a-real-key \
+            -e 'BRANCHVERSE_MAIL_FROM=BranchVerse <ci@example.com>'
+
+          # The documented way to launch without mail, which must keep working.
+          smoke "with verification disabled" \
+            -e BRANCHVERSE_REQUIRE_VERIFIED_EMAIL=0
+
+          docker rm -f branchverse >/dev/null 2>&1 || true
+
+      - name: A deployment with no mail credential must refuse to start
+        run: |
+          # The failure this guards against looks like success: registration works, no mail
+          # arrives, and nobody can ever publish. Failing loudly at startup is the whole point.
+          docker rm -f branchverse >/dev/null 2>&1 || true
+          docker run -d --name branchverse \
             -e BRANCHVERSE_SESSION_SECRET=ci-only-secret-replaced-in-production \
-            branchverse:ci
-          for attempt in $(seq 1 30); do
-            if curl -fsS -o /dev/null http://127.0.0.1:8000/health; then break; fi
-            if [ "$attempt" -eq 30 ]; then
-              echo "::error::container never became healthy"
-              docker logs branchverse
-              exit 1
-            fi
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:8000/health
-          # The static mount must survive: the built shell is served at /.
-          curl -fsS http://127.0.0.1:8000/ | grep -q 'id="app"' \
-            || { echo "::error::frontend shell was not served at /"; docker logs branchverse; exit 1; }
+            branchverse:ci >/dev/null
+          sleep 5
+          if docker ps --filter name=branchverse --filter status=running | grep -q branchverse; then
+            echo "::error::the container started without a mail credential; it must refuse"
+            docker logs branchverse
+            exit 1
+          fi
+          docker logs branchverse 2>&1 | grep -q 'RESEND_API_KEY' \
+            || { echo "::error::it stopped, but not for the documented reason"; docker logs branchverse; exit 1; }
+          echo "refused to start, and said why"
+          docker rm -f branchverse >/dev/null 2>&1 || true
