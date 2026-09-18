@@ -1,0 +1,26 @@
+# Static analysis gate for the API. Formatting stays with the existing style (wide lines are
+# deliberate in the repository layer); this file owns correctness rules only.
+# Run: ruff check app tests   (CI runs the same command)
+
+line-length = 140
+target-version = "py312"
+
+[lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes - undefined names, unused imports
+    "I",   # import order
+    "B",   # bugbear - common bug patterns
+    "UP",  # pyupgrade - outdated syntax
+    "C4",  # comprehensions
+    "RET", # return clarity
+]
+ignore = [
+    "E501",   # line length is enforced by review, not here; the SQL layer reads better wide
+    "B008",   # function calls in defaults are how FastAPI declares Query()/Header()/Depends()
+    "UP017",  # timezone.utc is the spelling this codebase uses; switching to datetime.UTC is churn
+]
+
+[lint.isort]
+known-first-party = ["app"]

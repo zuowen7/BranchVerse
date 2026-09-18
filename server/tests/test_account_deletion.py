@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.database import Database
 from app.errors import NotFound
 from app.main import create_app
 from app.repository import Repository

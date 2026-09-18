@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import FrozenInstanceError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -147,7 +148,9 @@ def test_concurrent_attempts_admit_exactly_the_limit():
 def test_decision_is_a_plain_immutable_record():
     decision = RateLimitDecision(allowed=True, remaining=1, retry_after_seconds=0)
 
-    with pytest.raises(Exception):
+    # The exact error a frozen dataclass raises: asserting on Exception would also pass against
+    # a typo in the attribute name, which is precisely the mistake this test exists to catch.
+    with pytest.raises(FrozenInstanceError):
         decision.allowed = False  # type: ignore[misc]
 
 

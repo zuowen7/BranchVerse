@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+
 def register(client: TestClient, handle: str, password: str = "correct-horse-battery") -> dict:
     response = client.post("/api/v1/auth/register", json={"handle": handle, "display_name": handle.title(), "password": password})
     assert response.status_code == 201, response.text

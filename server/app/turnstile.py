@@ -15,7 +15,8 @@ China traffic, which is the audience this product serves. It is kept for oversea
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 

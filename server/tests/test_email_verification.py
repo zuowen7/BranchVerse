@@ -15,8 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import ConfigurationError, load_settings
-from app.main import create_app
 from app.mailer import MailDeliveryError, ResendMailer, verification_link
+from app.main import create_app
 
 REGISTRATION = {"handle": "writer", "display_name": "Writer", "bio": "", "password": "a-long-enough-password"}
 STORY = {"id": "new-story", "title": "A new story", "subtitle": "", "description": "", "tags": []}

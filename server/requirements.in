@@ -6,5 +6,7 @@
 fastapi==0.141.1
 uvicorn[standard]==0.53.0
 httpx==0.28.1
-pytest==8.4.2
+# 9.0.3 rather than the 8.x line: 8.4.2 carries PYSEC-2026-1845, and the test runner is the
+# one dependency whose version a lock gate should refuse to leave vulnerable.
+pytest==9.0.3
 argon2-cffi==25.1.0

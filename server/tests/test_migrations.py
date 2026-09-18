@@ -2,18 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import sqlite3
 from threading import Barrier
 
-from argon2 import PasswordHasher
 import pytest
+from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 from app.database import Database
 from app.main import create_app
-
 
 TIMESTAMP = "2026-09-07T00:00:00+00:00"
 SECRET = "branchverse-test-session-secret"

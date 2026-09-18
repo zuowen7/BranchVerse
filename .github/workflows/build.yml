@@ -14,7 +14,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm test
+      # Lint before tests: a style finding is cheaper to read than a failing suite.
+      - run: npm run lint
+      # Coverage carries the thresholds, so this step fails when coverage drops below the
+      # numbers committed in vite.config.ts.
+      - run: npm run test:coverage
       - run: npm run build
 
   api:
@@ -26,8 +30,30 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --upgrade pip
       - run: pip install -r server/requirements.txt
+      # Pinned deliberately: a linter upgrade can change its own verdict, so the version that
+      # agrees with server/ruff.toml is the one this pipeline runs.
+      - run: pip install ruff==0.16.8
+      - run: ruff check app tests
+        working-directory: server
       - run: PYTHONPATH=. pytest -q
         working-directory: server
+
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      # Known vulnerabilities in what ships, not in what is merely installed locally:
+      # both manifests describe the runtime dependencies only.
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: pip install pip-audit==2.10.1
+      - run: pip-audit -r server/requirements.txt
 
   lock:
     runs-on: ubuntu-24.04

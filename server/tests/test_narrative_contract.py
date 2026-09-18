@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+import json
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
-import json
 from pathlib import Path
-import sqlite3
+
+from test_api import register
 
 from app.database import Database
 from app.route_rules import hot_score, provenance
-
-from test_api import register
 
 
 def test_shared_narrative_contract_has_identical_roots_depths_and_rankings():

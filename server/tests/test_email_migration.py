@@ -148,7 +148,7 @@ def test_an_existing_database_keeps_every_row_and_gains_an_empty_email(tmp_path)
     for previous, migrated in zip(before["users"], after["users"], strict=True):
         assert migrated["email"] is None
         assert migrated["email_verified_at"] is None
-        assert {key: value for key, value in previous.items()} == {
+        assert dict(previous) == {
             key: value for key, value in migrated.items() if key not in {"email", "email_verified_at"}
         }
 

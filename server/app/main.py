@@ -139,6 +139,15 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
             window_seconds=settings.publish_rate_limit_window_seconds,
         )
     )
+    # The events endpoint accepts anonymous writes, so the client address is the only key
+    # available. Unthrottled it was a metric-inflation and table-filling tool aimed at public
+    # stories; throttled it stays generous for a reader moving through nodes.
+    app.state.events_limiter = SlidingWindowLimiter(
+        RateLimitPolicy(
+            limit=settings.events_rate_limit_attempts,
+            window_seconds=settings.events_rate_limit_window_seconds,
+        )
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
