@@ -43,9 +43,17 @@ HTTPS 证书 —— 它们读你仓库里的 `Dockerfile` 就能把服务跑起�
 
 - [ ] **挂载路径必须填 `/app/data`**
 - [ ] 大小 1 GB 就够（SQLite 数据库很小）
+- [ ] **加一个环境变量 `RAILWAY_RUN_UID=0`**（Railway 专用，见下）
 
 为什么必须是这个路径：镜像里 `BRANCHVERSE_DB_PATH=/app/data/branchverse.db`，
 数据库就写在这里。路径填错 = 等于没挂。
+
+**为什么还要 `RAILWAY_RUN_UID=0`：** 镜像里的进程以非 root 用户（uid 10001）运行，
+而 Railway 把卷挂成 **root 属主** —— 于是进程写不进数据库，启动时崩溃，容器退出，
+Railway 把它报成 **healthcheck failure**（指向网络问题，和真实原因差得很远）。
+
+这一步**在本地测不出来**：本地 Docker 会用镜像里该路径的属主初始化新卷，所以不加这个
+变量也能跑。**本地能过 ≠ 平台能过**，这里以平台为准。Railway 自己的诊断会直接告诉你这一条。
 
 ---
 
@@ -137,6 +145,8 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 | 打开网址是 502 / 一直转圈 | 服务没起来。看部署日志的最后 30 行 |
 | 日志说 session secret / docs 相关问题 | 环境变量没设或设错，见第 3 步 |
 | 日志说 `RESEND_API_KEY` / `MAIL_FROM` | 第 3.5 步没配完。发信配置不全时服务会拒绝启动 |
+| Railway 报 `Dockerfile failed validation`，构建 2 秒就失败 | 平台不接受 Dockerfile 里的 `VOLUME` 指令，而且**不告诉你是哪一行**。本仓库的镜像已不含该指令；如果你自己改出了这一行，删掉它 |
+| **Healthcheck failure**（前面 Build / Deploy 都是 ✓） | 容器起来后**立刻退出**了，所以没人监听端口。**先看 Deploy Logs 里的 `ConfigurationError:`，它会直说缺哪个变量**；如果日志里是 `unable to open database file`，那是卷的属主问题 —— 加 `RAILWAY_RUN_UID=0`（见第 2 步） |
 | 注册成功但收不到确认邮件 | 先看垃圾邮件箱；再查发信域名的 SPF/DKIM |
 | 注册了，但发路线时提示要先确认邮箱 | 这是设计如此（第 3.5 步）。确认邮件里的链接点一下即可 |
 | 注册表单里出现滑块验证但点了没反应 | 前端 `VITE_GEETEST_CAPTCHA_ID` 配了、后端 `BRANCHVERSE_BOT_CHECK` 却是 `off`。两者要一致 |

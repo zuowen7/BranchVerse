@@ -103,6 +103,38 @@ managed platform later costs nothing but a volume copy.
 CI builds the image and smoke-tests it on every push (`.github/workflows/build.yml`), so a
 Dockerfile that stopped building fails in CI rather than during your first deploy.
 
+### Two things that only break on a platform, never locally
+
+Both of these cost a deploy each to discover, and neither can be reproduced with local Docker.
+They are recorded here so the next deployment does not pay for them again.
+
+**1. Railway rejects a Dockerfile containing `VOLUME`.** It reports only
+`Dockerfile failed validation`, without naming the line, and the build step fails in about two
+seconds. The instruction has been removed from the image, and it was never earning its keep:
+`docker-compose.yml` declares the named volume explicitly and a platform mounts its own, so what
+`VOLUME` actually did was create a silent anonymous volume on a bare `docker run`.
+
+**2. A volume mounts root-owned, so the non-root user cannot write to it.** The image runs as
+uid 10001 and mounts the database at `/app/data`. On a platform the mounted volume is owned by
+root, so `uid 10001` cannot create or open the SQLite file: the process crashes during startup,
+the container exits, and the platform reports it as a *healthcheck* failure - which points at
+networking rather than at permissions. Railway's own diagnosis says it exactly:
+
+> The app runs as non-root user 10001, but Railway mounts the attached volume at /app/data as
+> root, so the container cannot open its SQLite database file at startup and crashes, causing the
+> healthcheck to time out.
+
+The fix Railway documents is to set `RAILWAY_RUN_UID=0`, which starts the container as root so it
+can write to the volume. That is a real trade - the process is no longer unprivileged - and it is
+worth knowing why it is nonetheless the right call here: the volume is root-owned *by the
+platform's design*, and the alternative is an entrypoint that starts as root, chowns the volume,
+and drops privileges, which buys isolation only in a threat model (multi-tenant data plus code
+execution inside the container) that this deployment does not have yet.
+
+Locally this does **not** reproduce: Docker seeds a fresh named volume with the ownership of that
+path in the image, so `uid 10001` works and no variable is needed. Local success is not evidence
+about a platform here.
+
 ## Building the image behind a restricted network
 
 Two failure modes show up on networks where Docker Hub is blocked or DNS-polluted. Both are
