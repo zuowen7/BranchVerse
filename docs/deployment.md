@@ -8,6 +8,10 @@ HttpOnly cookie and the frontend calls same-origin `/api/v1`; splitting the fron
 a separate static host breaks login on modern browsers. Keep `/api/*` and `/health`
 pointing at this service under the same HTTPS domain.
 
+First deployment? [`deploy-checklist.md`](deploy-checklist.md) is the same material written
+for someone who has not deployed anything before, with the one step that silently destroys
+data called out.
+
 ## Local development is unchanged
 
 `resolve_static_dir()` only mounts `dist/` when a built `index.html` exists. A clean
@@ -218,8 +222,11 @@ v0.6 is a community preview, not a production identity platform. Decide explicit
   verification, password recovery, moderation or role system yet.
 - **Node creation is not throttled.** Only `register` and `login` are. A logged-in account
   can still publish in a loop.
-- **Backups are not scheduled.** The command above is manual; wire it to a timer, and
-  restore from one backup once to prove it actually works.
+- **Backups are scheduled but local.** The service copies the database every 6 hours and
+  keeps the newest 8, using SQLite's online backup API so a live write cannot tear the copy.
+  A restore is proven in `server/tests/test_backups.py`. What is *not* solved: the copies sit
+  on the same volume, so they survive a bad write or corruption and not the loss of the disk.
+  Off-site copies are still an open decision.
 - **Monitoring.** Alert on `/health` and on volume free space.
 
 The image already runs as a non-root user, throttles the account endpoints, hides the API

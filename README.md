@@ -21,7 +21,7 @@ Most users only need to **watch / read / choose**. A smaller creator group exten
 
 ## Current status
 
-**v0.7 — deployable releases and durable publishing**
+**v0.8 — paper interface, durable writing, deployable releases**
 
 The repository includes:
 

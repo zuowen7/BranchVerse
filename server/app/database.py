@@ -141,6 +141,23 @@ class Database:
         finally:
             conn.close()
 
+    def backup_to(self, target: Path) -> None:
+        """Write a consistent copy of the database to `target`.
+
+        SQLite's online backup API is used rather than a file copy: the application may be
+        writing while this runs, and copying the file underneath an open write would produce
+        a torn database. The source is a separate connection on purpose - backing up the
+        connection that holds an active write transaction would wait for itself.
+        """
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = sqlite3.connect(self.path, timeout=10)
+        backup = sqlite3.connect(target, timeout=10)
+        try:
+            source.backup(backup)
+        finally:
+            backup.close()
+            source.close()
+
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path, timeout=10)

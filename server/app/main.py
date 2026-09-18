@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -17,9 +18,11 @@ from .repository import Repository
 from .routers import auth, interactions, stories
 from .seed import seed_demo
 from .services.auth import AuthService
+from .services.backups import backup_loop
 from .services.interactions import InteractionService
 from .services.rate_limit import RateLimitPolicy, SlidingWindowLimiter
 from .services.stories import StoryService
+from .version import __version__
 
 
 def resolve_static_dir() -> Path | None:
@@ -54,13 +57,21 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
         db.initialize()
         if settings.seed_demo if seed is None else seed:
             seed_demo(repository)
-        yield
+        backups = asyncio.create_task(backup_loop(db))
+        try:
+            yield
+        finally:
+            # Cancel and collect, so a cancelled backup cannot surface as an unhandled task
+            # error after shutdown.
+            backups.cancel()
+            with suppress(asyncio.CancelledError):
+                await backups
 
     # Documentation routes are absent rather than forbidden when disabled, so there is
     # nothing left to fingerprint. See docs/security-hardening.md.
     app = FastAPI(
         title="BranchVerse Community API",
-        version="0.6.0",
+        version=__version__,
         description="Minimal server-backed community layer for branching stories.",
         lifespan=lifespan,
         docs_url="/docs" if settings.docs_enabled else None,
@@ -103,7 +114,7 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "service": "branchverse-api", "version": "0.6.0"}
+        return {"ok": True, "service": "branchverse-api", "version": __version__}
 
     app.include_router(auth.router)
     app.include_router(stories.router)
