@@ -8,6 +8,8 @@
 >
 > Next reader layer: [v0.12 沉浸阅读、故事地图、世界系谱与搜索](reader-experience-v0.12.md)。v0.11 先完成文本核心闭环，v0.12 再把同一套 Story/Node 数据扩展成 Interactive / Immersive / Map / Lineage / Search 五种消费能力。
 >
+> Architecture guardrails: [2026-09-18 架构审计](architecture-audit-2026-09-18.md) 与 [Architecture Evolution Principles](architecture-evolution.md)。
+>
 > Out of scope: AI 视频、视觉小说资产管线、影游、游戏引擎、推荐模型、PostgreSQL、Redis、微服务、复杂社交关系、完整创作者后台。
 
 ---
@@ -1461,32 +1463,47 @@ ReaderView mounted → complete
 
 # 22. 后端内容权限
 
-v0.11 建议权限保持简单。
+权限必须区分 **账号能力** 与 **资源所有权**。
 
-## 匿名
+## 普通 active Member
 
-- 看 public story；
-- 读 public/canon/community node；
-- 记录匿名阅读 event。
+可以：
 
-## 已登录未验证
-
-- 上述全部；
+- 阅读可见 Story；
 - 点赞；
-- 保存本地 draft；
-- 不能发布 UGC。
+- 在 `branch_policy=open` 的 published Story 内创建 community route；
+- 从别人的 community route 继续写；
+- 在 `derivation_policy=open` 且 source content 可衍生时创建 Variant Story；
+- 维护自己拥有的 Variant Story Canon。
 
-## active / verified
+不能：
 
-- 上述全部；
-- 发布 community continuation。
+- 凭空创建 Original Story；
+- 修改别人 Story 的 Canon；
+- 修改别人已经发布的 Node；
+- 改写 provenance。
 
-## story owner / internal creator
+## Creator
 
-- 创建 canon node；
-- 创建 story。
+在 Member 能力之外：
 
-普通用户 v0.11 不暴露“创建 story”。
+- 可以从零创建 Original Story。
+
+CreatorGrant **只控制创建新的 Original Story**。
+
+Creator 创建 Original 以后，即使未来 grant 被撤销，既有 Story 的管理权仍由 `owner_id` 决定；如果平台需要禁止某个 owner 继续写入，应使用独立的 suspension/moderation 机制，而不是滥用 CreatorGrant。
+
+## Story Owner
+
+不论 Story 是 Original 还是 Variant，owner 都可以在 Story lifecycle/policy 允许时：
+
+- 编辑 draft metadata；
+- 写自己的 Canon；
+- publish/archive；
+- 管理 branch_policy；
+- 管理 derivation_policy。
+
+完整 Creator/Variant 规则见 [Creator / Story World 子系统规划](creator-system-v0.11.md)。
 
 ---
 
