@@ -1,3 +1,5 @@
+> **Historical document.** This records the v0.3 design before the current server-backed architecture. Do not use it as the implementation contract for new work.
+
 # BranchVerse platform layer — v0.3
 
 v0.1 proved that a story can be played and branched locally.
