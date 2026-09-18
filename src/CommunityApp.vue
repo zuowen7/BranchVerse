@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import ComposerFields from './components/ComposerFields.vue'
 import RouteChoices from './components/RouteChoices.vue'
 import { useCommunity } from './composables/useCommunity'
 
 const RETRY_TICK_MS = 30_000
+/* Direction A ground. style.css paints :root dark for the local product, so the community
+   page owns the document background while it is mounted. */
+const PAPER_GROUND = '#f5f2e9'
 
 const {
   user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
@@ -16,6 +19,15 @@ const {
 } = useCommunity()
 
 let tick: number | undefined
+let previousThemeColor: string | null = null
+
+/* The study's margin rail carried a chapter number and the story title. A community route
+   has depth rather than chapters, so the rail carries that instead. */
+const railDepth = computed(() =>
+  current.value?.kind === 'canon' ? '00' : String(current.value?.provenance?.depth ?? 1).padStart(2, '0'))
+const railLabel = computed(() => activeStory.value?.title ?? '')
+const routeKicker = computed(() =>
+  current.value?.kind === 'canon' ? '官方路线' : `社区路线 · 深度 D${current.value?.provenance?.depth ?? 1}`)
 
 async function onConnectivity() {
   await refreshConnectivity()
@@ -25,6 +37,12 @@ async function onConnectivity() {
 }
 
 onMounted(() => {
+  const meta = document.querySelector('meta[name="theme-color"]')
+  previousThemeColor = meta?.getAttribute('content') ?? null
+  document.documentElement.style.background = PAPER_GROUND
+  document.body.style.background = PAPER_GROUND
+  meta?.setAttribute('content', PAPER_GROUND)
+
   void bootstrap(window.location.search)
   window.addEventListener('online', onConnectivity)
   window.addEventListener('offline', onConnectivity)
@@ -32,6 +50,11 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  document.documentElement.style.background = ''
+  document.body.style.background = ''
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta && previousThemeColor !== null) meta.setAttribute('content', previousThemeColor)
+
   window.removeEventListener('online', onConnectivity)
   window.removeEventListener('offline', onConnectivity)
   if (tick !== undefined) window.clearInterval(tick)
@@ -41,31 +64,44 @@ onUnmounted(() => {
 <template>
   <main class="community-page">
     <header class="community-nav">
-      <a href="/">← 本地 Demo</a>
-      <strong>BranchVerse Community v0.6</strong>
-      <span :class="['api-status', { online }]">{{ online ? '● API Online' : '○ API Offline' }}</span>
+      <a class="community-brand" href="/">
+        <b>BranchVerse</b>
+        <small>COMMUNITY · 每个选择，都是新的故事。</small>
+      </a>
+      <div class="community-nav-tools">
+        <span :class="['api-status', { online }]">{{ online ? 'API ONLINE' : 'API OFFLINE' }}</span>
+        <a href="/">本地 Demo</a>
+      </div>
     </header>
 
     <section class="community-shell">
-      <div class="community-hero">
+      <div v-if="!activeStory" class="community-edition">
         <span>SERVER-BACKED COMMUNITY PREVIEW</span>
-        <h1>现在，两台电脑可以<br />共同创造同一个故事世界。</h1>
-        <p>用户、分支来源、点赞、试玩与完读都写进 SQLite。关掉浏览器再打开，社区数据仍然存在。</p>
+        <span><i></i>v0.7 · 共享世界</span>
+      </div>
+
+      <div v-if="!activeStory" class="community-cover">
+        <p class="chapter-kicker"><i class="mark"></i>COMMUNITY CANON</p>
+        <h1>现在，两台电脑可以共同创造同一个故事世界。</h1>
+        <p class="community-lede">用户、分支来源、点赞、试玩与完读都写进 SQLite。关掉浏览器再打开，社区数据仍然存在。</p>
         <div class="community-message">{{ message }}</div>
       </div>
 
       <section v-if="busy" class="community-panel">正在加载…</section>
 
       <template v-else-if="online">
-        <section class="community-panel identity-panel">
-          <div><small>COMMUNITY ACCOUNT</small><h2>{{ user ? `@${user.handle}` : '访客浏览' }}</h2></div>
-          <p v-if="user">{{ user.displayName }} · 已登录</p>
-          <p v-else>登录后即可发布路线和点赞。</p>
+        <section v-if="!activeStory" class="community-panel identity-panel">
+          <div>
+            <small>COMMUNITY ACCOUNT</small>
+            <h2>{{ user ? `@${user.handle}` : '访客浏览' }}</h2>
+            <p v-if="user">{{ user.displayName }} · 已登录</p>
+            <p v-else>登录后即可发布路线和点赞。</p>
+          </div>
           <button v-if="user" type="button" @click="logout">退出登录</button>
           <button v-else type="button" @click="requestLogin()">登录或注册</button>
         </section>
 
-        <section v-if="queued.length || heldBack.length" class="community-panel outbox-panel">
+        <section v-if="!activeStory && (queued.length || heldBack.length)" class="community-panel outbox-panel">
           <div>
             <small>PENDING PUBLICATIONS</small>
             <h2>{{ queued.length ? `${queued.length} 条待发布` : '没有待发布的路线' }}</h2>
@@ -88,53 +124,103 @@ onUnmounted(() => {
 
         <section v-if="!activeStory" class="story-browser">
           <article v-for="story in stories" :key="story.id" class="remote-story-card">
-            <span>{{ story.tags.join(' · ') }}</span>
+            <div class="story-card-index">{{ story.tags.join(' · ') }}</div>
             <h2>{{ story.title }}</h2>
             <p>{{ story.description }}</p>
-            <div><b>{{ story.nodeCount }}</b> 节点 · <b>{{ story.communityCount }}</b> 社区路线 · <b>{{ story.plays }}</b> 次试玩</div>
-            <button type="button" :disabled="navigating" @click="openStory(story)">进入共享故事 →</button>
+            <div class="story-card-meta">
+              <span><b>{{ story.nodeCount }}</b> 节点</span>
+              <span><b>{{ story.communityCount }}</b> 社区路线</span>
+              <span><b>{{ story.plays }}</b> 次试玩</span>
+            </div>
+            <button class="text-link story-card-open" type="button" :disabled="navigating" @click="openStory(story)">
+              进入共享故事<span>→</span>
+            </button>
           </article>
         </section>
 
         <section v-else-if="current" class="remote-reader">
-          <div class="reader-toolbar">
-            <button type="button" @click="closeStory">← 作品库</button>
-            <button v-if="path.length > 1" type="button" :disabled="navigating" @click="back">← 上一步</button>
+          <div class="reader-topline">
+            <button class="back-link" type="button" @click="closeStory">← 作品库</button>
             <span>{{ activeStory.title }}</span>
-            <span>{{ path.length - 1 }} 次选择</span>
+            <button class="reader-tool" type="button" :disabled="navigating || path.length <= 1" @click="back">
+              上一步<span>←</span>
+            </button>
           </div>
 
-          <article class="remote-chapter">
-            <div class="remote-meta">
-              <span>{{ current.kind === 'canon' ? '官方路线' : `社区 D${current.provenance?.depth}` }}</span>
-              <span>@{{ current.authorId }}</span>
-              <span>▶ {{ current.plays }}</span>
-              <button type="button" :class="{ liked: current.viewerHasLiked }" :disabled="liking || navigating" @click="toggleLike(current)">♥ {{ current.likes }}</button>
-            </div>
-            <h1>{{ current.title }}</h1>
-            <div v-if="current.kind !== 'canon'" class="remote-lineage">
-              <b>路线来源</b>
-              <span>创作来源 {{ current.provenance?.branchedFromNodeId }}</span>
-              <span>本路线起点 {{ current.provenance?.branchRootId }}</span>
-              <span v-if="lineage">{{ lineage.ancestors.length }} 个可追溯上游节点</span>
-            </div>
-            <p v-for="paragraph in current.body.split('\n\n')" :key="paragraph">{{ paragraph }}</p>
-          </article>
+          <div class="reader-layout">
+            <aside class="reader-margin" aria-hidden="true">
+              <span class="chapter-number">{{ railDepth }}</span>
+              <span class="vertical-label">{{ railLabel }}</span>
+              <i class="margin-line"></i>
+            </aside>
 
-          <section class="remote-choices">
-            <div class="remote-choice-head">
-              <h2>{{ children.length ? '接下来呢？' : '这条路线暂时结束' }}</h2>
-              <div>
-                <button :class="{ active: ranking === 'hot' }" type="button" :disabled="navigating" @click="changeRanking('hot')">热门</button>
-                <button :class="{ active: ranking === 'newest' }" type="button" :disabled="navigating" @click="changeRanking('newest')">最新</button>
-                <button :class="{ active: ranking === 'canon' }" type="button" :disabled="navigating" @click="changeRanking('canon')">官方优先</button>
+            <article class="reading-column">
+              <header class="reading-heading">
+                <p class="chapter-kicker"><i class="mark"></i>{{ routeKicker }}</p>
+                <h1>{{ current.title }}</h1>
+                <p class="chapter-time">
+                  <span>@{{ current.authorId }}</span>
+                  <span>{{ path.length - 1 }} 次选择</span>
+                  <span>▶ {{ current.plays }} 次试玩</span>
+                </p>
+              </header>
+
+              <div class="remote-meta">
+                <button type="button" :class="{ liked: current.viewerHasLiked }" :disabled="liking || navigating" @click="toggleLike(current)">
+                  ♥ {{ current.likes }} 次共鸣
+                </button>
               </div>
-            </div>
-            <fieldset class="choice-list" :disabled="navigating">
-              <RouteChoices :nodes="children" variant="community" @visit="visit($event)" />
-            </fieldset>
-            <button class="remote-create" type="button" :disabled="navigating" @click="openComposer()">＋ 从这里发布共享路线</button>
-          </section>
+
+              <div v-if="current.kind !== 'canon'" class="remote-lineage">
+                <b>路线来源</b>
+                <span>创作来源 {{ current.provenance?.branchedFromNodeId }}</span>
+                <span>本路线起点 {{ current.provenance?.branchRootId }}</span>
+                <span v-if="lineage">{{ lineage.ancestors.length }} 个可追溯上游节点</span>
+              </div>
+
+              <div class="story-text">
+                <p v-for="paragraph in current.body.split('\n\n')" :key="paragraph">{{ paragraph }}</p>
+              </div>
+
+              <section class="remote-choices">
+                <div class="choice-heading">
+                  <span>◆</span>{{ children.length ? '接下来呢？' : '这条路线暂时结束' }}
+                </div>
+                <div class="choice-switch">
+                  <button :class="{ active: ranking === 'hot' }" type="button" :disabled="navigating" @click="changeRanking('hot')">热门</button>
+                  <button :class="{ active: ranking === 'newest' }" type="button" :disabled="navigating" @click="changeRanking('newest')">最新</button>
+                  <button :class="{ active: ranking === 'canon' }" type="button" :disabled="navigating" @click="changeRanking('canon')">官方优先</button>
+                </div>
+                <fieldset class="choice-list" :disabled="navigating">
+                  <RouteChoices :nodes="children" variant="community" @visit="visit($event)" />
+                </fieldset>
+                <button class="text-link remote-create" type="button" :disabled="navigating" @click="openComposer()">
+                  从这里发布共享路线<span>＋</span>
+                </button>
+              </section>
+            </article>
+
+            <aside class="reader-aside">
+              <div class="route-index">
+                <p class="index-caption">这一页的路线</p>
+                <div class="route-current">
+                  <i></i>
+                  <div>
+                    {{ current.title }}
+                    <small>{{ current.kind === 'canon' ? '官方路线 · 正读' : `社区 D${current.provenance?.depth} · 正读` }}</small>
+                  </div>
+                </div>
+                <div v-if="lineage" class="route-unknown">
+                  <i></i>
+                  <div>{{ lineage.ancestors.length }} 个可追溯上游节点</div>
+                </div>
+                <div v-if="lineage?.branchRoot" class="route-unknown">
+                  <i></i>
+                  <div>本路线起点「{{ lineage.branchRoot.title }}」</div>
+                </div>
+              </div>
+            </aside>
+          </div>
         </section>
       </template>
     </section>
@@ -149,7 +235,9 @@ onUnmounted(() => {
           <ComposerFields :model-value="draft" variant="community" @update:model-value="Object.assign(draft, $event)" />
         </fieldset>
         <p v-if="composerError" role="alert">{{ composerError }}</p>
-        <button class="publish" type="submit" :disabled="publishing">{{ publishing ? '正在发布…' : '发布共享路线' }}</button>
+        <button class="button-ink publish" type="submit" :disabled="publishing">
+          {{ publishing ? '正在发布…' : '发布共享路线' }}<span>→</span>
+        </button>
       </form>
     </div>
 
@@ -163,7 +251,9 @@ onUnmounted(() => {
         <label v-if="authMode === 'register'">显示名称<input v-model="authDraft.displayName" maxlength="64" required /></label>
         <label>密码<input v-model="authDraft.password" type="password" minlength="8" maxlength="128" required /></label>
         <p v-if="authError" role="alert">{{ authError }}</p>
-        <button class="publish" type="submit" :disabled="authBusy">{{ authMode === 'login' ? '登录' : '注册并登录' }}</button>
+        <button class="button-ink publish" type="submit" :disabled="authBusy">
+          {{ authMode === 'login' ? '登录' : '注册并登录' }}<span>→</span>
+        </button>
         <button class="auth-switch" type="button" :disabled="authBusy" @click="authMode = authMode === 'login' ? 'register' : 'login'">
           {{ authMode === 'login' ? '没有账号？创建一个' : '已有账号？去登录' }}
         </button>
@@ -173,12 +263,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.choice-list, .composer-fields { padding: 0; margin: 0; border: 0; min-width: 0; }
-.community-composer [role="alert"] { color: #ffb2a5; }
-button:disabled { opacity: .55; cursor: wait; }
-.outbox-panel ul { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
-.outbox-panel li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.outbox-panel li b { flex: 1 1 12ch; }
-.outbox-error { color: #ffb2a5; }
-.outbox-note { opacity: .75; }
+/* The shared components render a bare fieldset; this is the only reset that has to outrank
+   their defaults. Everything else lives in community.css under .community-page. */
+.composer-fields { padding: 0; margin: 0; border: 0; min-width: 0; }
 </style>
