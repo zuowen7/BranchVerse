@@ -127,9 +127,7 @@ src/
   domain/               # route rules, outbox rules and the data-source contract
   data/
   outboxStorage.ts      # durable queue of community routes not yet accepted by the server
-  platform.ts
   storage.ts
-  storyTools.ts
 server/
   app/
     main.py
@@ -179,13 +177,26 @@ We studied interaction and architecture patterns in ink/Inky, Twine, Monologue, 
 
 ## Next
 
-The next milestone is to harden community sync:
+The implemented product is currently v0.8. The next work is deliberately staged rather than one
+large rewrite:
 
-- offline reading synchronization, so a story can be read without the server (publication
-  queueing already survives a reload: see [docs/publication-outbox-v0.7.md](docs/publication-outbox-v0.7.md));
-- creator pages and follows;
-- moderation/content permissions;
-- versioned edits instead of mutable branch text;
-- PostgreSQL migrations when SQLite becomes a constraint.
+1. **v0.10 account flow** — make verification a real account state and resume blocked actions
+   cleanly.
+2. **v0.11 text platform** — turn the community preview into the formal Library/Reader product,
+   then add the audited Creator/Variant Story foundation.
+3. **v0.12 reader experience** — add continuous immersive reading, search, Story Map and Story
+   Lineage on top of the same narrative data.
 
-AI-assisted branch drafting, character/world knowledge bases, image/audio generation and interactive video should come after the two-user community loop is validated.
+Before implementing those plans, use:
+
+- `docs/architecture.md` for what exists now;
+- `docs/architecture-audit-2026-09-18.md` for known plan corrections;
+- `docs/architecture-evolution.md` for extension/maintainability boundaries.
+
+The project intentionally stays a FastAPI + SQLite modular monolith while that is sufficient.
+PostgreSQL, external search, object storage, workers, AI orchestration and multimodal playback are
+migration paths, not current dependencies. They should be introduced only when a validated feature
+or measured operational constraint requires them.
+
+AI-assisted drafting, character/world knowledge bases, image/audio generation and interactive
+video remain after the text/community loop is validated.
