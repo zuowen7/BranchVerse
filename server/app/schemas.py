@@ -200,8 +200,18 @@ class StoryOut(BaseModel):
 
 
 class NodeCreate(BaseModel):
-    id: str | None = Field(default=None, max_length=100)
-    parent_id: str | None = Field(default=None, max_length=100)
+    """`id` and `parent_id` share one shape, and it is checked.
+
+    Neither had a character-set rule while `StoryCreate.id` did, which is the kind of gap that
+    only shows up later: these values end up in the API path, in a frontend route and in a
+    localStorage key, so a slash, a space or a `..` in one is a problem in several places at once.
+    The pattern accepts what exists today - the seeded slugs (`station`, `ask-stay`) and the ids
+    the server generates (`node-` plus twelve hex characters) - and rejects anything that would
+    have to be escaped somewhere.
+    """
+
+    id: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    parent_id: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
     title: str = Field(min_length=1, max_length=120)
     choice_label: str = Field(min_length=1, max_length=160)
     body: str = Field(min_length=1, max_length=12000)

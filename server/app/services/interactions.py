@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from ..clock import now_iso
 from ..errors import InvalidOperation
 from ..repository import Repository
 from ..schemas import EventIn
-from .auth import now_iso
 from .stories import StoryService
 
 

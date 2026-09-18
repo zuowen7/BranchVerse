@@ -6,11 +6,11 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 
+from ..clock import now_iso
 from ..errors import Conflict, Forbidden, InvalidOperation, NotFound
 from ..repository import Repository
 from ..route_rules import created_timestamp, hot_score, provenance
 from ..schemas import NodeCreate, StoryCreate
-from .auth import now_iso
 
 
 class StoryService:

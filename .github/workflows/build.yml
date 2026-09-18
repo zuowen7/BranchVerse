@@ -40,6 +40,27 @@ jobs:
       - run: PYTHONPATH=. pytest -q
         working-directory: server
 
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      # Known vulnerabilities in what ships, not in what is merely installed locally: both
+      # manifests describe runtime dependencies.
+      - run: npm ci
+      # `--audit-level=high` on purpose. The current tree reports three moderate findings in
+      # @vitest/mocker, whose only fix is a breaking vitest major; failing a build over moderate
+      # issues in a dev-only test runner is how a team learns to delete this job. High and above
+      # block. Raising it later is a one-word change; a gate that cries wolf is not recoverable.
+      - run: npm audit --audit-level=high
+      - run: pip install pip-audit==2.10.1
+      - run: pip-audit -r server/requirements.txt
+
   lock:
     runs-on: ubuntu-24.04
     steps:

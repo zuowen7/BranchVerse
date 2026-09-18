@@ -15,6 +15,7 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
+from ..clock import now_iso
 from ..errors import InvalidOperation
 from ..mailer import MailDeliveryError, Mailer, verification_link
 from ..repository import Repository
@@ -22,10 +23,6 @@ from ..repository import Repository
 logger = logging.getLogger(__name__)
 
 PURPOSE_VERIFY = "verify"
-
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def token_hash(token: str) -> str:

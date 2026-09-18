@@ -86,7 +86,11 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         db.initialize()
-        if settings.seed_demo if seed is None else seed:
+        # The argument wins when it is given, otherwise the setting decides. Spelled out rather
+        # than as `settings.seed_demo if seed is None else seed`, which is correct and costs the
+        # reader a stop to work out which of the two conditions binds.
+        should_seed = settings.seed_demo if seed is None else seed
+        if should_seed:
             seed_demo(repository)
         backups = asyncio.create_task(backup_loop(db))
         try:

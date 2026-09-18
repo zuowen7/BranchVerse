@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHash, VerificationError
 
+from ..clock import now_iso
 from ..errors import Conflict, Unauthorized
 from ..repository import Repository
 from ..schemas import RegisterIn
@@ -17,9 +18,12 @@ from ..schemas import RegisterIn
 PASSWORD_HASHER = PasswordHasher()
 SESSION_DAYS = 30
 
-
-def now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+# Verified against when no account matches the handle, so a login for a handle that does not exist
+# costs the same Argon2 work as one for a handle that does. Without it the miss returns before any
+# hashing and answers measurably faster, which turns response time into an oracle for "does this
+# person have an account here". Computed once at import, with the same hasher settings as a real
+# account, so the work is comparable.
+_DUMMY_HASH = PASSWORD_HASHER.hash("a-password-that-is-never-anyones")
 
 
 class AuthService:
@@ -53,6 +57,11 @@ class AuthService:
         with self.repository.db.connect() as conn:
             account = self.accounts.get_account(conn, handle)
         if account is None:
+            # Spend the same work a real account would, then answer identically. See _DUMMY_HASH.
+            try:
+                PASSWORD_HASHER.verify(_DUMMY_HASH, password)
+            except (InvalidHash, VerificationError):
+                pass
             raise Unauthorized("invalid handle or password")
         try:
             PASSWORD_HASHER.verify(account["password_hash"], password)
