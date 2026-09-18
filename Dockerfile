@@ -45,10 +45,15 @@ COPY --from=web /web/dist ./dist
 # A numeric UID avoids depending on useradd being present in the slim base image.
 # Docker copies the image's ownership into a fresh named volume, so /app/data stays
 # writable by this user without the process ever running as root.
+#
+# The directory is created and owned here, and deliberately without a VOLUME instruction.
+# An image-level VOLUME buys nothing this does not: docker-compose.yml declares the named
+# volume explicitly, and a platform mounts its own. What it does cost is a silent anonymous
+# volume on a bare `docker run`, and Railway rejects a Dockerfile containing it outright
+# ("Dockerfile failed validation") - a compatibility failure in exchange for nothing.
 RUN mkdir -p /app/data && chown -R 10001:10001 /app
 USER 10001:10001
 
-VOLUME ["/app/data"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
