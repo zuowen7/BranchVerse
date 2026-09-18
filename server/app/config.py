@@ -22,6 +22,8 @@ class Settings:
     auth_rate_limit_window_seconds: int
     publish_rate_limit_attempts: int
     publish_rate_limit_window_seconds: int
+    events_rate_limit_attempts: int
+    events_rate_limit_window_seconds: int
     trust_proxy: bool
     behind_cloudflare: bool
     # "off" | "turnstile" | "geetest". The switch is explicit rather than inferred from whether
@@ -163,6 +165,11 @@ def load_settings() -> Settings:
         # Generous for a person writing (4 a minute sustained), immediate for a loop.
         publish_rate_limit_attempts=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_ATTEMPTS", 20),
         publish_rate_limit_window_seconds=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_WINDOW_SECONDS", 300),
+        # Generous for a reader moving through nodes (each visit reports one event, an ending
+        # two), immediate for a loop inflating plays or filling the events table. Anonymous
+        # endpoint, so the key is the client address rather than an account.
+        events_rate_limit_attempts=_env_int("BRANCHVERSE_EVENTS_RATE_LIMIT_ATTEMPTS", 60),
+        events_rate_limit_window_seconds=_env_int("BRANCHVERSE_EVENTS_RATE_LIMIT_WINDOW_SECONDS", 60),
         trust_proxy=_env_flag("BRANCHVERSE_TRUST_PROXY", default=False),
         behind_cloudflare=_env_flag("BRANCHVERSE_BEHIND_CLOUDFLARE", default=False),
         bot_check=os.getenv("BRANCHVERSE_BOT_CHECK", "off").strip().lower(),
