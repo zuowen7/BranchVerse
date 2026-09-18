@@ -1451,6 +1451,32 @@ Reader 中点击：
 
 ---
 
+## 18.1 Draft 并发保护
+
+即使第一阶段只有单 Owner，同一个人也可能同时开两个浏览器 Tab。
+
+Story metadata / draft Canon 编辑不能无条件 last-write-wins 覆盖。
+
+第一版不需要协同编辑，但 PATCH/保存草稿应携带轻量 optimistic concurrency 条件，例如：
+
+~~~text
+expected_updated_at
+~~~
+
+或 HTTP ETag / If-Match。
+
+如果服务端发现资源已经被另一个保存更新：
+
+~~~text
+409 DRAFT_STALE
+~~~
+
+前端提示重新载入/复制当前草稿，而不是静默覆盖。
+
+这为以后 story_memberships / collaborative editing 保留了正确迁移方向，同时当前实现成本很低。
+
+---
+
 # 19. Story 发布体验
 
 Creator 点击发布后，前端先展示：
@@ -1816,6 +1842,7 @@ POST /stories
 - draft -> community 发布拒绝；
 - archived -> community 发布拒绝；
 - open -> closed 不删除已有 community routes；
+- draft/metadata stale write 不静默覆盖；
 - 既有 community node 未明确 in_platform 授权时不能成为 Variant source；
 - 新 community publish 的 derivation consent 被持久化。
 
