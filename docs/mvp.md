@@ -1,3 +1,5 @@
+> **Historical document.** This describes the original prototype scope and is retained for context. It is not the current architecture or implementation plan. See `docs/architecture.md`, `docs/architecture-evolution.md`, and the v0.10-v0.12 plans.
+
 # MVP Scope
 
 ## Goal
