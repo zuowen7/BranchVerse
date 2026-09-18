@@ -31,6 +31,13 @@ class Settings:
     turnstile_secret: str
     geetest_captcha_id: str
     geetest_captcha_key: str
+    # Email verification. `require_verified_email` is derived rather than asked for: see
+    # load_settings. The mail settings are inert while it is false.
+    require_verified_email: bool
+    resend_api_key: str
+    mail_from: str
+    public_url: str
+    verify_token_ttl_minutes: int
     docs_enabled: bool
 
 
@@ -112,6 +119,34 @@ def validate_settings(settings: Settings) -> None:
             "BRANCHVERSE_BOT_CHECK=geetest requires both BRANCHVERSE_GEETEST_CAPTCHA_ID and "
             "BRANCHVERSE_GEETEST_CAPTCHA_KEY, and one of them is missing."
         )
+    if settings.require_verified_email:
+        if settings.cookie_secure and not settings.resend_api_key:
+            # The rule is about an HTTPS deployment, where a real audience arrives: with no key
+            # the console mailer prints links to a log nobody is reading, so registration would
+            # succeed, no mail would arrive, and every account would be permanently unable to
+            # publish. A plain-HTTP deployment that asks for verification explicitly is a
+            # deliberate local or reverse-proxied setup, and printing the link is what it wants.
+            raise ConfigurationError(
+                "email verification is required in this deployment (BRANCHVERSE_COOKIE_SECURE=1) "
+                "but BRANCHVERSE_RESEND_API_KEY is unset, so no verification mail could ever "
+                "arrive and no new account could ever publish a route. Set the key, or set "
+                "BRANCHVERSE_REQUIRE_VERIFIED_EMAIL=0 to accept accounts before they are verified."
+            )
+        if settings.resend_api_key and not settings.mail_from:
+            raise ConfigurationError(
+                "BRANCHVERSE_MAIL_FROM must be the address verification mail is sent from; the "
+                "provider rejects a message without one."
+            )
+        if not settings.public_url.startswith(("http://", "https://")):
+            raise ConfigurationError(
+                f"BRANCHVERSE_PUBLIC_URL must be an absolute http(s) origin for verification "
+                f"links to work, got {settings.public_url!r}."
+            )
+        if settings.verify_token_ttl_minutes < 1:
+            raise ConfigurationError(
+                f"BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES must be at least 1, got "
+                f"{settings.verify_token_ttl_minutes}."
+            )
 
 
 def load_settings() -> Settings:
@@ -134,10 +169,28 @@ def load_settings() -> Settings:
         turnstile_secret=os.getenv("BRANCHVERSE_TURNSTILE_SECRET", "").strip(),
         geetest_captcha_id=os.getenv("BRANCHVERSE_GEETEST_CAPTCHA_ID", "").strip(),
         geetest_captcha_key=os.getenv("BRANCHVERSE_GEETEST_CAPTCHA_KEY", "").strip(),
+        require_verified_email=_require_verified_email(),
+        resend_api_key=os.getenv("BRANCHVERSE_RESEND_API_KEY", "").strip(),
+        mail_from=os.getenv("BRANCHVERSE_MAIL_FROM", "").strip(),
+        public_url=os.getenv("BRANCHVERSE_PUBLIC_URL", "http://127.0.0.1:5173").strip(),
+        verify_token_ttl_minutes=_env_int("BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES", 24 * 60),
         docs_enabled=_env_flag("BRANCHVERSE_DOCS_ENABLED", default=True),
     )
     validate_settings(settings)
     return settings
+
+
+def _require_verified_email() -> bool:
+    """Whether publishing waits for a confirmed address.
+
+    On by default wherever the deployment is already serious enough to have HTTPS, and off
+    locally, so a fresh clone can register and publish with no mail account - which is the same
+    rule BRANCHVERSE_BOT_CHECK=off follows. It can be overridden either way, because the honest
+    answer to "is a confirmed address worth it yet" depends on how much the platform is being
+    spammed, and that is not a fact this file can know.
+    """
+    secure = _env_flag("BRANCHVERSE_COOKIE_SECURE", default=False)
+    return _env_flag("BRANCHVERSE_REQUIRE_VERIFIED_EMAIL", default=secure)
 
 
 def _env_origins() -> tuple[str, ...]:

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from ..botcheck import BotCheckOutcome
 from ..client_ip import resolve_client_ip
 from ..errors import InvalidOperation, TooManyRequests
-from ..schemas import BotCheckIn, LoginIn, RegisterIn, UserOut
+from ..schemas import BotCheckIn, LoginIn, RegisterIn, RequestVerifyTokenIn, UserOut, VerifyTokenIn
 from ..services.auth import SESSION_DAYS
 from .dependencies import current_user
 
@@ -15,6 +15,9 @@ def _enforce_rate_limit(request: Request, action: str) -> None:
 
     Runs before any password work, so a throttled request never reaches Argon2. See
     docs/security-hardening.md for why every attempt counts, not only failures.
+
+    The verification flow calls this under its own action names, so neither a resend nor a
+    verification attempt can be used to reset the login or register budget.
     """
     settings = request.app.state.settings
     client = resolve_client_ip(
@@ -63,13 +66,38 @@ def set_session_cookie(request: Request, response: Response, token: str) -> None
     )
 
 
+def _user_out(user: dict) -> dict:
+    """One shape for every route that returns an account.
+
+    `email_verified_at` is reduced to a boolean here rather than sent: it is an implementation
+    detail, and a client that had to compare timestamps would be the one deciding what
+    "confirmed" means.
+    """
+    return {**user, "email_verified": user.get("email_verified_at") is not None}
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterIn, request: Request, response: Response) -> dict:
+    settings = request.app.state.settings
     _enforce_rate_limit(request, "register")
     _enforce_not_a_bot(request, payload.bot_check)
+    if settings.require_verified_email and not payload.email:
+        # Refused before the account exists. An account that can never be confirmed can never
+        # publish, so creating it would hand someone a dead end that looks like a working signup.
+        raise InvalidOperation(
+            "an email address is required: this deployment asks for a confirmed address before "
+            "a route can be published",
+            code="REGISTER_EMAIL_REQUIRED",
+        )
     user, token = request.app.state.auth.register(payload)
+    if user["email"]:
+        # Outside the registration transaction on purpose: a mail outage must not roll back a
+        # real account. A failed send is logged, and the resend endpoint covers the reader.
+        with request.app.state.repository.db.transaction() as conn:
+            issued = request.app.state.verification.issue(conn, user["id"], user["email"])
+        request.app.state.verification.send(user["email"], issued, context="registration")
     set_session_cookie(request, response, token)
-    return user
+    return _user_out(user)
 
 
 @router.post("/login", response_model=UserOut)
@@ -77,7 +105,38 @@ def login(payload: LoginIn, request: Request, response: Response) -> dict:
     _enforce_rate_limit(request, "login")
     user, token = request.app.state.auth.login(payload.handle, payload.password)
     set_session_cookie(request, response, token)
-    return user
+    return _user_out(user)
+
+
+@router.post("/request-verify-token", status_code=status.HTTP_202_ACCEPTED)
+def request_verify_token(payload: RequestVerifyTokenIn, request: Request) -> Response:
+    """Send another verification link, and say nothing about who exists here.
+
+    Always 202: whether the address is unknown, already confirmed, or waiting makes no difference
+    to the answer, because any difference turns this into a way to ask "does this person have an
+    account on this platform?" - a question that should not be answerable by a stranger.
+
+    Throttled under its own action name, because the endpoint makes the server send mail to an
+    address a stranger chose; unthrottled it is an email-bombing tool aimed at whoever the
+    attacker names.
+    """
+    _enforce_rate_limit(request, "request-verify-token")
+    email = payload.email.strip().lower()
+    verification = request.app.state.verification
+    with request.app.state.repository.db.transaction() as conn:
+        account = request.app.state.repository.accounts.user_for_email(conn, email)
+        issued = None
+        if account is not None and account["email_verified_at"] is None:
+            issued = verification.issue(conn, account["id"], email)
+    if issued is not None:
+        verification.send(email, issued, context="resend")
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@router.post("/verify", response_model=UserOut)
+def verify(payload: VerifyTokenIn, request: Request) -> dict:
+    _enforce_rate_limit(request, "verify")
+    return _user_out(request.app.state.verification.verify(payload.token))
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -90,4 +149,4 @@ def logout(request: Request, response: Response) -> Response:
 
 @router.get("/me", response_model=UserOut)
 def me(user: dict = Depends(current_user)) -> dict:
-    return user
+    return _user_out(user)

@@ -26,8 +26,52 @@ class AccountRepository:
 
     def insert_user(self, conn: sqlite3.Connection, user: dict) -> None:
         conn.execute(
-            "INSERT INTO users(id, handle, display_name, bio, created_at, updated_at) VALUES (:id, :handle, :display_name, :bio, :created_at, :updated_at)",
-            user,
+            """INSERT INTO users(id, handle, display_name, bio, email, email_verified_at, created_at, updated_at)
+               VALUES (:id, :handle, :display_name, :bio, :email, :email_verified_at, :created_at, :updated_at)""",
+            # A new account has an address to confirm and nothing confirmed yet. Registering
+            # without one is allowed locally, where `email` is None.
+            {**user, "email": user.get("email"), "email_verified_at": user.get("email_verified_at")},
+        )
+
+    def user_for_email(self, conn: sqlite3.Connection, email: str) -> dict | None:
+        return as_dict(conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone())
+
+    def email_exists(self, conn: sqlite3.Connection, email: str) -> bool:
+        return conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone() is not None
+
+    def mark_email_verified(self, conn: sqlite3.Connection, user_id: str, timestamp: str) -> None:
+        conn.execute("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?", (timestamp, timestamp, user_id))
+
+    def insert_email_token(
+        self, conn: sqlite3.Connection, *, token_hash: str, user_id: str, purpose: str,
+        email: str, expires_at: str, created_at: str,
+    ) -> None:
+        conn.execute(
+            """INSERT INTO email_tokens(token_hash, user_id, purpose, email, expires_at, used_at, created_at)
+               VALUES (?, ?, ?, ?, ?, NULL, ?)""",
+            (token_hash, user_id, purpose, email, expires_at, created_at),
+        )
+
+    def email_token(self, conn: sqlite3.Connection, token_hash: str, purpose: str) -> dict | None:
+        return as_dict(conn.execute(
+            "SELECT * FROM email_tokens WHERE token_hash = ? AND purpose = ?", (token_hash, purpose)
+        ).fetchone())
+
+    def pending_email_token(self, conn: sqlite3.Connection, email: str, purpose: str, timestamp: str) -> dict | None:
+        return as_dict(conn.execute(
+            """SELECT * FROM email_tokens
+               WHERE email = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?""",
+            (email, purpose, timestamp),
+        ).fetchone())
+
+    def consume_email_token(self, conn: sqlite3.Connection, token_hash: str, timestamp: str) -> None:
+        conn.execute("UPDATE email_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL", (timestamp, token_hash))
+
+    def consume_pending_tokens(self, conn: sqlite3.Connection, email: str, purpose: str, timestamp: str) -> None:
+        """Retire every outstanding link for an address, so a resend leaves exactly one working."""
+        conn.execute(
+            "UPDATE email_tokens SET used_at = ? WHERE email = ? AND purpose = ? AND used_at IS NULL",
+            (timestamp, email, purpose),
         )
 
     def insert_account(self, conn: sqlite3.Connection, user_id: str, password_hash: str, timestamp: str) -> None:

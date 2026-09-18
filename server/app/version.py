@@ -5,4 +5,4 @@ nobody can match to a commit is worse than one that reports nothing, so this con
 git tag are bumped together.
 """
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"

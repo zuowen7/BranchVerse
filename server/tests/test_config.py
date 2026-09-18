@@ -12,6 +12,10 @@ _MANAGED = (
     "BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS",
     "BRANCHVERSE_TRUST_PROXY",
     "BRANCHVERSE_DOCS_ENABLED",
+    "BRANCHVERSE_REQUIRE_VERIFIED_EMAIL",
+    "BRANCHVERSE_RESEND_API_KEY",
+    "BRANCHVERSE_MAIL_FROM",
+    "BRANCHVERSE_PUBLIC_URL",
 )
 
 
@@ -25,6 +29,10 @@ def _https(monkeypatch) -> None:
     monkeypatch.setenv("BRANCHVERSE_SESSION_SECRET", "a-long-random-production-secret")
     # An HTTPS deployment must also give up the public API documentation.
     monkeypatch.setenv("BRANCHVERSE_DOCS_ENABLED", "0")
+    # And it has to be able to send the verification mail, because publishing waits for it.
+    monkeypatch.setenv("BRANCHVERSE_RESEND_API_KEY", "re-a-key")
+    monkeypatch.setenv("BRANCHVERSE_MAIL_FROM", "BranchVerse <hello@stories.example.com>")
+    monkeypatch.setenv("BRANCHVERSE_PUBLIC_URL", "https://stories.example.com")
 
 
 def test_https_with_the_placeholder_secret_is_rejected(monkeypatch):
@@ -51,6 +59,9 @@ def test_a_fully_configured_https_deployment_is_accepted(monkeypatch):
     assert settings.session_secret == "a-long-random-production-secret"
     assert settings.cookie_secure is True
     assert settings.docs_enabled is False
+    # HTTPS means a real audience, so publishing waits for a confirmed address unless someone
+    # deliberately turns that off.
+    assert settings.require_verified_email is True
 
 
 def test_https_with_public_documentation_is_rejected(monkeypatch):

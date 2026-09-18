@@ -33,12 +33,17 @@ class AuthService:
         user = {
             "id": f"user-{uuid.uuid4().hex}", "handle": payload.handle,
             "display_name": payload.display_name, "bio": payload.bio,
+            "email": payload.email, "email_verified_at": None,
             "created_at": timestamp, "updated_at": timestamp,
         }
         password_hash = PASSWORD_HASHER.hash(payload.password)
         with self.repository.db.transaction() as conn:
             if self.accounts.handle_exists(conn, payload.handle):
-                raise Conflict("handle already exists")
+                raise Conflict("handle already exists", code="REGISTER_HANDLE_TAKEN")
+            # Checked inside the transaction, so the unique index is the backstop rather than the
+            # thing the message depends on.
+            if payload.email and self.accounts.email_exists(conn, payload.email):
+                raise Conflict("that address already has an account", code="REGISTER_EMAIL_TAKEN")
             self.accounts.insert_user(conn, user)
             self.accounts.insert_account(conn, user["id"], password_hash, timestamp)
             token = self._create_session(conn, user["id"])

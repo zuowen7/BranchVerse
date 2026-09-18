@@ -17,6 +17,11 @@ class UserUpsert(BaseModel):
 
 class UserOut(UserUpsert):
     id: str
+    # None for accounts that predate email registration, and for local development where the
+    # address is optional. The frontend branches on `email_verified` rather than on a timestamp
+    # it would have to parse, and never has to know what "confirmed" is stored as.
+    email: str | None = None
+    email_verified: bool = False
     created_at: str
     updated_at: str
 
@@ -40,6 +45,9 @@ class BotCheckIn(BaseModel):
 
 class RegisterIn(UserUpsert):
     password: str = Field(min_length=8, max_length=128)
+    # Optional here, required by the route when the deployment asks for a confirmed address.
+    # Validating that in the schema would mean the request model had to know the deployment.
+    email: str | None = Field(default=None, max_length=254)
     # Absent for local development and CI, where the provider is "off" and nothing is asked.
     bot_check: BotCheckIn | None = None
 
@@ -47,6 +55,26 @@ class RegisterIn(UserUpsert):
     @classmethod
     def trim_display_name(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalise_email(cls, value):
+        """Trim, and fold case so one address cannot become two accounts.
+
+        Case folding the whole address is not strictly correct - the local part is technically
+        case sensitive - but every provider that matters treats it as insensitive, and accepting
+        `Ann@example.com` and `ann@example.com` as different accounts is the worse failure: the
+        uniqueness the schema enforces would not be the uniqueness a person perceives.
+        """
+        return value.strip().lower() or None if isinstance(value, str) else value
+
+
+class VerifyTokenIn(BaseModel):
+    token: str = Field(min_length=1, max_length=256)
+
+
+class RequestVerifyTokenIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
 
 
 class LoginIn(BaseModel):

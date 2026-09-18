@@ -206,18 +206,25 @@ def test_a_token_is_ignored_when_the_provider_is_off(app_factory):
     assert seen == []
 
 
-def test_an_error_without_a_code_does_not_gain_one(app_factory):
-    """`code` is additive: a client that ignores it must be unaffected by its arrival."""
+def test_only_the_documented_errors_carry_a_code(app_factory):
+    """`code` is additive: a client that ignores it must be unaffected by its arrival.
+
+    The duplicate-handle refusal has one because the frontend branches on it rather than on
+    displayed prose; an error with nothing to branch on still has none.
+    """
     app, _ = app_factory(provider="off")
 
     with TestClient(app) as client:
         created = client.post("/api/v1/auth/register", json=body())
         conflict = client.post("/api/v1/auth/register", json=body())
+        invalid = client.post("/api/v1/auth/register", json={**body(), "password": "short"})
 
     assert created.status_code == 201
     assert conflict.status_code == 409
-    assert "code" not in conflict.json()
+    assert conflict.json()["code"] == "REGISTER_HANDLE_TAKEN"
     assert conflict.json()["detail"]
+    assert invalid.status_code == 422
+    assert "code" not in invalid.json()
 
 
 # --- configuration boundaries -------------------------------------------------------------

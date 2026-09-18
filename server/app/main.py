@@ -16,6 +16,7 @@ from .config import load_settings
 from .database import Database
 from .errors import BusinessError
 from .geetest import verify_geetest
+from .mailer import build_mailer
 from .repository import Repository
 from .routers import auth, interactions, stories
 from .seed import seed_demo
@@ -24,6 +25,7 @@ from .services.backups import backup_loop
 from .services.interactions import InteractionService
 from .services.rate_limit import RateLimitPolicy, SlidingWindowLimiter
 from .services.stories import StoryService
+from .services.verification import VerificationService
 from .turnstile import verify_turnstile
 from .version import __version__
 
@@ -113,6 +115,13 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     # network, the same way the rate limiter takes an injected clock.
     app.state.bot_check = build_bot_check(settings)
     app.state.auth = AuthService(repository, settings.session_secret)
+    app.state.mailer = build_mailer(settings)
+    app.state.verification = VerificationService(
+        repository,
+        app.state.mailer,
+        public_url=settings.public_url,
+        ttl_minutes=settings.verify_token_ttl_minutes,
+    )
     app.state.stories = StoryService(repository)
     app.state.interactions = InteractionService(repository, app.state.stories)
     app.state.auth_limiter = SlidingWindowLimiter(
