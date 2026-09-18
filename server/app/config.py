@@ -24,14 +24,17 @@ class Settings:
     publish_rate_limit_window_seconds: int
     trust_proxy: bool
     behind_cloudflare: bool
-    # Empty means bot verification is skipped, so local development and CI need no Cloudflare
-    # account. Unlike the mailer there is deliberately no startup refusal when it is missing on
-    # an HTTPS deployment: the shipped image sets COOKIE_SECURE=1, so refusing would make the
-    # image undeployable without extra configuration and would fail CI's container smoke test.
-    # The cost of forgetting it is an unprotected site, not a broken one; the deploy checklist
-    # carries it instead.
+    # "off" | "turnstile" | "geetest". The switch is explicit rather than inferred from whether
+    # a secret happens to be set, so "off" is a decision someone made rather than a credential
+    # someone forgot. Local development and CI run "off" and need no account anywhere.
+    bot_check: str
     turnstile_secret: str
+    geetest_captcha_id: str
+    geetest_captcha_key: str
     docs_enabled: bool
+
+
+BOT_CHECK_PROVIDERS = ("off", "turnstile", "geetest")
 
 
 def _check_throttle(attempts_var: str, window_var: str, attempts: int, window_seconds: int) -> None:
@@ -92,6 +95,23 @@ def validate_settings(settings: Settings) -> None:
             "falls back to the socket peer, which is the platform's edge rather than the "
             "visitor, and every visitor then shares one throttle budget."
         )
+    if settings.bot_check not in BOT_CHECK_PROVIDERS:
+        raise ConfigurationError(
+            f"BRANCHVERSE_BOT_CHECK must be one of {', '.join(BOT_CHECK_PROVIDERS)}, "
+            f"got {settings.bot_check!r}."
+        )
+    if settings.bot_check == "turnstile" and not settings.turnstile_secret:
+        raise ConfigurationError(
+            "BRANCHVERSE_BOT_CHECK=turnstile requires BRANCHVERSE_TURNSTILE_SECRET. A gate that "
+            "cannot ask the provider anything is not a gate."
+        )
+    if settings.bot_check == "geetest" and not (settings.geetest_captcha_id and settings.geetest_captcha_key):
+        # Half a credential cannot validate anything, and the failure it would otherwise
+        # produce - every registration accepted - is silent.
+        raise ConfigurationError(
+            "BRANCHVERSE_BOT_CHECK=geetest requires both BRANCHVERSE_GEETEST_CAPTCHA_ID and "
+            "BRANCHVERSE_GEETEST_CAPTCHA_KEY, and one of them is missing."
+        )
 
 
 def load_settings() -> Settings:
@@ -110,7 +130,10 @@ def load_settings() -> Settings:
         publish_rate_limit_window_seconds=_env_int("BRANCHVERSE_PUBLISH_RATE_LIMIT_WINDOW_SECONDS", 300),
         trust_proxy=_env_flag("BRANCHVERSE_TRUST_PROXY", default=False),
         behind_cloudflare=_env_flag("BRANCHVERSE_BEHIND_CLOUDFLARE", default=False),
+        bot_check=os.getenv("BRANCHVERSE_BOT_CHECK", "off").strip().lower(),
         turnstile_secret=os.getenv("BRANCHVERSE_TURNSTILE_SECRET", "").strip(),
+        geetest_captcha_id=os.getenv("BRANCHVERSE_GEETEST_CAPTCHA_ID", "").strip(),
+        geetest_captcha_key=os.getenv("BRANCHVERSE_GEETEST_CAPTCHA_KEY", "").strip(),
         docs_enabled=_env_flag("BRANCHVERSE_DOCS_ENABLED", default=True),
     )
     validate_settings(settings)

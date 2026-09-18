@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from ..botcheck import BotCheckOutcome
 from ..client_ip import resolve_client_ip
 from ..errors import InvalidOperation, TooManyRequests
-from ..schemas import LoginIn, RegisterIn, UserOut
+from ..schemas import BotCheckIn, LoginIn, RegisterIn, UserOut
 from ..services.auth import SESSION_DAYS
 from .dependencies import current_user
 
@@ -28,22 +28,21 @@ def _enforce_rate_limit(request: Request, action: str) -> None:
         )
 
 
-def _enforce_not_a_bot(request: Request, token: str | None) -> None:
+def _enforce_not_a_bot(request: Request, payload: BotCheckIn | None) -> None:
     """Refuse a registration that cannot be shown to come from a person.
 
-    Skipped when no secret is configured, so local development and CI need no Cloudflare
-    account. Each outcome gets its own code because the three cases need different copy: a
-    spent token is a retry, an unreachable verifier is our fault, and a refusal is the
-    visitor's. See docs/proposals/email-verification.md.
+    With BRANCHVERSE_BOT_CHECK=off nothing is asked, which is how local development and CI work
+    with no account anywhere. Each refusal gets its own code because the two cases need
+    different copy: a spent token is a retry, a failed check is not.
     """
     settings = request.app.state.settings
-    if not settings.turnstile_secret:
+    if settings.bot_check == "off":
         return
 
     client = resolve_client_ip(
         request, trust_proxy=settings.trust_proxy, behind_cloudflare=settings.behind_cloudflare
     )
-    outcome = request.app.state.verify_turnstile(token, secret=settings.turnstile_secret, remote_ip=client)
+    outcome = request.app.state.bot_check(payload, remote_ip=client)
 
     if outcome is BotCheckOutcome.VERIFIED:
         return
@@ -67,7 +66,7 @@ def set_session_cookie(request: Request, response: Response, token: str) -> None
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterIn, request: Request, response: Response) -> dict:
     _enforce_rate_limit(request, "register")
-    _enforce_not_a_bot(request, payload.turnstile_token)
+    _enforce_not_a_bot(request, payload.bot_check)
     user, token = request.app.state.auth.register(payload)
     set_session_cookie(request, response, token)
     return user

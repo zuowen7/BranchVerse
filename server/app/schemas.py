@@ -21,12 +21,27 @@ class UserOut(UserUpsert):
     updated_at: str
 
 
+class BotCheckIn(BaseModel):
+    """Whatever the configured widget produced.
+
+    One nested object rather than provider fields spread across the registration payload: the
+    router never learns which provider is in play, and adding a third one does not enlarge the
+    register contract.
+    """
+
+    # Turnstile
+    token: str | None = Field(default=None, max_length=4096)
+    # GeeTest v4
+    lot_number: str | None = Field(default=None, max_length=256)
+    captcha_output: str | None = Field(default=None, max_length=4096)
+    pass_token: str | None = Field(default=None, max_length=4096)
+    gen_time: str | None = Field(default=None, max_length=64)
+
+
 class RegisterIn(UserUpsert):
     password: str = Field(min_length=8, max_length=128)
-    # The token the Turnstile widget produced. Optional at the schema level so local
-    # development and CI can register with no Cloudflare account; the router requires a
-    # verified token whenever BRANCHVERSE_TURNSTILE_SECRET is set.
-    turnstile_token: str | None = Field(default=None, max_length=4096)
+    # Absent for local development and CI, where the provider is "off" and nothing is asked.
+    bot_check: BotCheckIn | None = None
 
     @field_validator("display_name", mode="before")
     @classmethod

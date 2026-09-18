@@ -11,9 +11,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .botcheck import BotCheckOutcome
 from .config import load_settings
 from .database import Database
 from .errors import BusinessError
+from .geetest import verify_geetest
 from .repository import Repository
 from .routers import auth, interactions, stories
 from .seed import seed_demo
@@ -46,6 +48,32 @@ def resolve_static_dir() -> Path | None:
         if (candidate / "index.html").is_file():
             return candidate
     return None
+
+
+def build_bot_check(settings):
+    """Choose the verifier once, at startup, so the router dispatches on nothing.
+
+    Each branch returns the same signature, which is why adding GeeTest cost a module rather
+    than a change to the register route.
+    """
+    if settings.bot_check == "turnstile":
+        return lambda payload, *, remote_ip=None: verify_turnstile(
+            payload.token if payload else None,
+            secret=settings.turnstile_secret,
+            remote_ip=remote_ip,
+        )
+    if settings.bot_check == "geetest":
+        return lambda payload, *, remote_ip=None: verify_geetest(
+            lot_number=payload.lot_number if payload else None,
+            captcha_output=payload.captcha_output if payload else None,
+            pass_token=payload.pass_token if payload else None,
+            gen_time=payload.gen_time if payload else None,
+            captcha_id=settings.geetest_captcha_id,
+            captcha_key=settings.geetest_captcha_key,
+        )
+    # Validation refuses every other value, so this is the "off" case and the router never
+    # reaches it.
+    return lambda payload, *, remote_ip=None: BotCheckOutcome.VERIFIED
 
 
 def create_app(database_path: Path | str | None = None, seed: bool | None = None) -> FastAPI:
@@ -83,7 +111,7 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     app.state.settings = settings
     # Injected rather than imported by the router, so a test can decide the outcome without a
     # network, the same way the rate limiter takes an injected clock.
-    app.state.verify_turnstile = verify_turnstile
+    app.state.bot_check = build_bot_check(settings)
     app.state.auth = AuthService(repository, settings.session_secret)
     app.state.stories = StoryService(repository)
     app.state.interactions = InteractionService(repository, app.state.stories)
