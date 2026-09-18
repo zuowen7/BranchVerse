@@ -1,5 +1,5 @@
-import type { StoryMeta, StoryNode, StoryProject, ValidationIssue } from './types'
-import { assertReadingGraph, normalizeRoutes } from './domain/routes'
+import type { StoryMeta, StoryNode, StoryProject, ValidationIssue } from '../types'
+import { assertReadingGraph, normalizeRoutes } from './routes'
 
 export function validateStory(meta: StoryMeta, nodes: StoryNode[]): ValidationIssue[] {
   const issues: ValidationIssue[] = []

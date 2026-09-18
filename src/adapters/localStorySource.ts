@@ -1,9 +1,9 @@
 import { seedStories } from '../data/catalog'
-import { assertReadingGraph, normalizeRoutes } from '../domain/routes'
+import { assertReadingGraph, branchLineage, normalizeRoutes } from '../domain/routes'
 import type { PublishRoute, ReadingEvent, StoryDataSource } from '../domain/dataSource'
-import { branchLineage, nodeSignals, nodeStoryId, popularityScore, rankNodes, storyNodes } from '../platform'
+import { nodeSignals, nodeStoryId, popularityScore, rankNodes, storyNodes } from '../domain/ranking'
 import { clearState, createNode, loadState, saveState, stateLoadWarning } from '../storage'
-import { createProject, parseProject } from '../storyTools'
+import { createProject, parseProject } from '../domain/storyTools'
 import type { RankingMode, SavedState, StoryNode } from '../types'
 
 export { loadState as loadLocalState, stateLoadWarning as localStateWarning }

@@ -40,8 +40,14 @@ therefore allowed to reach `../types` and its own siblings, and nothing else. Th
 enforced by `src/architecture.test.ts`, not by convention — the file that skips an I/O import
 is the one that silently makes the domain untestable.
 
-`domain/` today: `routes.ts` (provenance, lineage), `outbox.ts` (retry policy, account
-scoping), `dataSource.ts` (the adapter contract). All three are pure.
+`domain/` today: `routes.ts` (provenance, lineage, branch metrics), `ranking.ts` (popularity
+and grouping), `storyTools.ts` (validation and portable import/export), `outbox.ts` (retry
+policy, account scoping), `dataSource.ts` (the adapter contract). All five are pure.
+
+`useComposer.ts` is the other shared seam: the draft, whether it is complete, and the payload
+it produces. What publishing *means* stays with each app, because the two have nothing in
+common there — one writes to localStorage synchronously, the other posts behind a login gate
+with an idempotency key.
 
 ## The three seams
 
@@ -72,7 +78,7 @@ this composer queued under the old one. See
 | Rule | Enforced by |
 | --- | --- |
 | `domain/` imports nothing but `../types` and itself | `src/architecture.test.ts` |
-| `community.css` cannot leak into the local product | `src/architecture.test.ts` |
+| `community.css` cannot leak into the local product | `src/architecture.test.ts`, and structurally: it is only reachable through the lazily imported community chunk |
 | Every detector registers a `RuleSpec` | n/a — server-side rule specs, see `server/app/route_rules.py` |
 | The committed Python lock matches `requirements.in` | CI `lock` job |
 | The image builds and serves the shell | CI `image` job |
@@ -82,48 +88,49 @@ Everything else is convention. Convention is what the last three debt items belo
 
 ## Debt register
 
-Ordered by what it costs to keep, not by size.
+All four items are settled. The register keeps the reasoning, because two of them were
+resolved by *not* doing what was originally planned.
 
-**1. Orchestration is implemented twice.** `App.vue` is 659 lines holding 34 functions and
-its state inline; `CommunityApp.vue` is 254 lines delegating to `useCommunity.ts` (398 lines).
-Both orchestrate a catalog, a reader, a composer, a login gate and a status message — the same
-concerns, organised two different ways. Only the leaves are shared (`useReader`,
-`RouteChoices`, `ComposerFields`) plus the `StoryDataSource` seam. So a change to shared
-behaviour has two homes, and the two drift: the outbox is community-only, the studio and story
-graph are local-only, and neither asymmetry was a decision — they are where the two
-implementations happened to stop.
+**1. Orchestration implemented twice — real, but narrower than first written.** The original
+claim was that both apps orchestrate a catalog, reader, composer, login gate and message two
+different ways. Counting `App.vue`'s 34 functions showed that is not what is there: twelve are
+view helpers, seven belong to the studio, graph and import/export, six are reading navigation
+already shared through `useReader`, and only the composer genuinely exists twice. The local
+publish is a synchronous localStorage write that can edit a node in place; the community one is
+asynchronous, gated, idempotent and queueable.
 
-*Plan:* extract the source-agnostic halves — draft lifecycle, publish attempt and its key
-rule, pending-action/login gate, catalog loading — into composables that both apps compose.
-The community-only outbox and the local-only studio then become explicit, tested capabilities
-rather than accidents of layout. This is a refactor with a real regression surface; the
-existing 64 tests are the safety net, and it should land on its own.
+*Done:* extracted `useComposer` — draft, completeness rule and payload — and wired both apps to
+it. The completeness rule in particular is now stated once instead of twice, which is the part
+that could have drifted apart. The larger "make both apps thin" refactor was **not** done and
+should not be done yet: `App.vue` is 660 lines behind a single mounting test, so extraction
+there would be a rewrite without a net. Characterization tests first.
 
-**2. Domain rules sit outside `domain/`.** `platform.ts` holds `popularityScore`,
-`rankNodes` and `branchLineage`; `storyTools.ts` holds validation and import parsing. Both are
-pure rules of the same kind as `domain/routes.ts`, and `domain/routes.test.ts` already imports
-`../platform` — an upward reference from a layer that is supposed to have none.
+**2. Domain rules outside `domain/`. Done.** `platform.ts` split along the seam that already
+existed: ranking and grouping became `domain/ranking.ts`, lineage and branch metrics joined
+`domain/routes.ts`. `storyTools.ts` moved whole. No re-export shims were kept — nothing outside
+this repository imports them.
 
-*Plan:* move both under `domain/`, keep thin re-exports at the old paths for one release, and
-let the new layering guard hold the line.
+**3. Two storage modules repeating one discipline. Done, minimally.** Only the safety half was
+shared: `storageGuard.ts` owns "an unreadable payload is never overwritten by the next save"
+and the try/catch discipline. The *load* shapes were left alone on purpose — `storage.ts` walks
+a legacy key chain and runs migrations, the outbox reads one key. Merging those would have been
+an abstraction built from one example each, which is worse than the duplication it removes.
+This is the item the register originally said to defer; the reversal is deliberate and scoped.
 
-**3. Two storage modules repeat the same discipline.** Versioned key, normalise on load,
-preserve what cannot be parsed. `storage.ts` also carries a migration chain. The pattern is
-right and now duplicated; a third store would make it three.
+**4. Four stylesheets loaded in both modes. Done, structurally.** `community.css` moved into
+`CommunityApp.vue`, and `main.ts` now imports that component on demand while the local product
+stays statically imported and paints immediately. The build proves it: `dist` emits a separate
+`CommunityApp-*.css` carrying `.community-page`, and the main stylesheet no longer contains it.
+The scoping guard is now a second line of defence rather than the only one.
 
-*Plan:* extract the pattern (`loadVersioned`, `preserveUnreadable`, `saveVersioned`) once a
-third store actually appears. Extracting it now would be speculative — two instances is not a
-pattern, it is a coincidence.
+**5. This document did not exist. Done.**
 
-**4. Four stylesheets load in both modes.** `main.ts` imports all of them; `community.css`
-stays out of the local product only because every one of its selectors is scoped. That was
-convention until this document added the guard, and the redesign had already broken it with
-generic names (`.mark`, `.story-text`, `.reading-heading`).
-
-**5. This document did not exist.** `architecture-v0.6.md` was canonical, and the system has
-since gained the outbox, the paper direction, digest-pinned images, a locked dependency set
-and a deployment path. Anyone reading it would have been reading a system that no longer
-exists.
+**Method note.** Two of these were caught by things other than reading the code. The vacuity
+guard in `architecture.test.ts` failed when `domain/` gained modules, forcing the new shape to
+be acknowledged. And extracting the storage helpers broke `saveState`'s throwing contract — the
+migration path depends on a failed write being visible so it can tell the user the upgrade was
+not saved — which the existing eight adapter tests caught immediately. Both are the reason the
+guards and the tests exist.
 
 ## Where new work goes
 
@@ -140,10 +147,12 @@ exists.
 
 ## Sequencing
 
-1. Debt 1, the orchestration split — largest, and it is the reason the other asymmetries keep
-   appearing.
-2. Debt 2, moving the domain rules — mechanical, and it unblocks the layering guard's full
-   value.
-3. Debt 4, narrowing the stylesheet load if it ever costs anything measurable. Today it does
-   not.
-4. Debt 3 waits for a third store.
+The register is empty. What it leaves behind is a rule for the next large change:
+
+**`App.vue` is the largest thing without a net.** It is 660 lines of template and logic behind a
+single mounting test, while the community app's equivalent logic sits in `useCommunity.ts` with
+20 tests of its own. Before the local app is restructured — and it does not need to be today —
+write characterization tests over its current behaviour. Extracting composables from untested
+UI moves the risk rather than reducing it.
+
+Nothing else is waiting.

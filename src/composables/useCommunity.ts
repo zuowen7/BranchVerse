@@ -8,6 +8,7 @@ import {
 } from '../domain/outbox'
 import { loadOutbox, saveOutbox } from '../outboxStorage'
 import type { CreatorProfile, RankingMode, StoryMeta, StoryNode } from '../types'
+import { useComposer } from './useComposer'
 import { useReader } from './useReader'
 
 type PendingAction =
@@ -35,7 +36,8 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const online = ref(false)
   const busy = ref(true)
   const navigating = ref(false)
-  const publishing = ref(false)
+  const composer = useComposer()
+  const publishing = composer.busy
   const liking = ref(false)
   const authBusy = ref(false)
   const authOpen = ref(false)
@@ -49,10 +51,10 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const children = ref<StoryNode[]>([])
   const lineage = ref<StoryLineage | null>(null)
   const ranking = ref<RankingMode>('hot')
-  const composerOpen = ref(false)
-  const composerError = ref('')
-  const composerContext = ref<{ storyId: string; node: StoryNode } | null>(null)
-  const draft = reactive({ title: '', choiceLabel: '', body: '', ending: false })
+  const composerOpen = composer.open
+  const composerError = composer.error
+  const composerContext = composer.target
+  const draft = composer.draft
   const pendingAction = ref<PendingAction | null>(null)
   const queued = ref<Outbox>(outboxStore.load())
   const heldBack = ref<Outbox>([])
@@ -272,24 +274,20 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   function openComposer(context = activeStory.value && current.value ? { storyId: activeStory.value.id, node: current.value } : null) {
     if (!context || navigating.value) return
     if (!user.value) { requestLogin({ type: 'compose', ...context }); return }
-    if (composerContext.value?.node.id !== context.node.id) {
-      Object.assign(draft, { title: '', choiceLabel: '', body: '', ending: false })
-      publishAttempt = null
-    }
-    composerContext.value = context
-    composerError.value = ''
-    composerOpen.value = true
+    // A different node means a different attempt; the old key is not ours to reuse.
+    if (composerContext.value?.node.id !== context.node.id) publishAttempt = null
+    composer.show(context)
     void Promise.resolve(source.events({ storyId: context.storyId, nodeId: context.node.id, eventType: 'branch_open', sessionId })).catch(() => undefined)
   }
 
   async function publishBranch() {
     if (!composerContext.value || publishing.value) return
-    if (!draft.title.trim() || !draft.choiceLabel.trim() || !draft.body.trim()) {
+    if (composer.incomplete()) {
       composerError.value = '路线名、选择文案和正文都需要填写。'
       return
     }
     if (!user.value) { requestLogin({ type: 'publish' }); return }
-    const input: PublishRoute = { ...draft, storyId: composerContext.value.storyId, parentId: composerContext.value.node.id }
+    const input = composer.route() as PublishRoute
     const signature = JSON.stringify(input)
     if (publishAttempt?.signature !== signature) {
       // Editing starts a new attempt, which supersedes whatever this composer queued before.
@@ -314,10 +312,8 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     } finally { publishing.value = false }
     // A refresh failure after a confirmed publication must not send another publication.
     dropQueued(publishAttempt.key)
-    composerOpen.value = false
-    composerContext.value = null
+    composer.hide()
     publishAttempt = null
-    Object.assign(draft, { title: '', choiceLabel: '', body: '', ending: false })
     message.value = `已发布共享路线：${created.title}`
     await visit(created)
   }

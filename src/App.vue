@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { branchDepth, branchLineage, directForkCount, nodeStoryId, rankNodes } from './platform'
+import { nodeStoryId, rankNodes } from './domain/ranking'
+import { branchDepth, branchLineage, directForkCount } from './domain/routes'
 import { createLocalStorySource, loadLocalState, localStateWarning } from './adapters/localStorySource'
 import { useReader } from './composables/useReader'
 import RouteChoices from './components/RouteChoices.vue'
 import ComposerFields from './components/ComposerFields.vue'
-import { validateStory } from './storyTools'
+import { validateStory } from './domain/storyTools'
+import type { PublishRoute } from './domain/dataSource'
+import { useComposer } from './composables/useComposer'
 import type {
   RankingMode,
   SavedState,
@@ -48,11 +51,12 @@ const initialProgress = safeProgress(initialStoryId)
 const screen = ref<Screen>('home')
 const reader = useReader({ storyId: initialStoryId, ...initialProgress })
 const { storyId: activeStoryId, currentId, path } = reader
-const composerOpen = ref(false)
+const composer = useComposer()
+const composerOpen = composer.open
 const editingId = ref<string | null>(null)
 const toast = ref('')
 const importInput = ref<HTMLInputElement | null>(null)
-const draft = reactive({ title: '', choiceLabel: '', body: '', ending: false })
+const draft = composer.draft
 const profileDraft = reactive({
   displayName: saved.profile.displayName,
   handle: saved.profile.handle,
@@ -217,24 +221,21 @@ function setRanking(mode: RankingMode) {
 }
 
 function openComposer(node?: StoryNode) {
-  const editable = node && saved.customNodes.some((item) => item.id === node.id)
-  if (node && editable) {
-    editingId.value = node.id
-    Object.assign(draft, {
-      title: node.title,
-      choiceLabel: node.choiceLabel,
-      body: node.body,
-      ending: Boolean(node.ending),
-    })
-  } else {
-    editingId.value = null
-    Object.assign(draft, { title: '', choiceLabel: '', body: '', ending: false })
-  }
-  composerOpen.value = true
+  if (!current.value) return
+  // A node that is already a local route is being edited; anything else starts a new branch
+  // from where the reader stands, which is why the parent is always `current`.
+  const editable = Boolean(node && saved.customNodes.some((item) => item.id === node.id))
+  editingId.value = editable ? node!.id : null
+  composer.show(
+    { storyId: activeStoryId.value, node: current.value },
+    editable
+      ? { title: node!.title, choiceLabel: node!.choiceLabel, body: node!.body, ending: Boolean(node!.ending) }
+      : { title: '', choiceLabel: '', body: '', ending: false },
+  )
 }
 
 function publish() {
-  if (!draft.title.trim() || !draft.choiceLabel.trim() || !draft.body.trim()) {
+  if (composer.incomplete()) {
     notify('路线名、选择文案和剧情都要填写。')
     return
   }
@@ -249,22 +250,15 @@ function publish() {
     node.author = saved.profile.displayName
     node.authorId = saved.profile.id
     source.persist()
-    composerOpen.value = false
+    composer.hide()
     notify('路线修改已保存。')
     return
   }
 
-  const node = source.publish({
-    storyId: activeStoryId.value,
-    parentId: current.value.id,
-    title: draft.title,
-    choiceLabel: draft.choiceLabel,
-    body: draft.body,
-    ending: draft.ending,
-  })
-  composerOpen.value = false
+  const created = source.publish(composer.route() as PublishRoute)
+  composer.hide()
   notify('新路线已发布到本地社区图。')
-  visit(node)
+  visit(created)
 }
 
 function toggleLike(node: StoryNode) {

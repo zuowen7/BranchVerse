@@ -8,6 +8,7 @@ import type {
 } from './types'
 import { seedStories } from './data/catalog'
 import { assertReadingGraph, normalizeRoutes } from './domain/routes'
+import { preserveUnreadable, removeRaw, writeRaw } from './storageGuard'
 
 const STORAGE_KEY = 'branchverse:mvp:v4'
 const LEGACY_V3_KEY = 'branchverse:mvp:v3'
@@ -182,17 +183,19 @@ export function saveState(state: SavedState): void {
   if (unreadableSnapshot !== null) {
     // Do not overwrite an unreadable current-version file while falling back to
     // an older version. A failed recovery backup must also prevent the new write.
-    localStorage.setItem(`${STORAGE_KEY}:recovery:${crypto.randomUUID()}`, unreadableSnapshot)
+    preserveUnreadable(STORAGE_KEY, unreadableSnapshot)
     unreadableSnapshot = null
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  // Throws on purpose: the migration path below relies on a failed write being visible so it
+  // can tell the user the upgrade was not saved and the old snapshot is still intact.
+  if (!writeRaw(STORAGE_KEY, state)) throw new Error('本地存档写入失败')
 }
 
 export function clearState(): void {
   unreadableSnapshot = null
   for (const key of [STORAGE_KEY, LEGACY_V3_KEY, LEGACY_V2_KEY, LEGACY_V1_KEY]) {
-    localStorage.removeItem(key)
-    localStorage.removeItem(`${key}:backup`)
+    removeRaw(key)
+    removeRaw(`${key}:backup`)
   }
 }
 

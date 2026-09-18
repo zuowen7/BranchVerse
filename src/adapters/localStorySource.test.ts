@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import contract from '../../tests/fixtures/narrative-contract.json'
 import { seedStories } from '../data/catalog'
 import { loadState, saveState, stateLoadWarning } from '../storage'
-import { createProject } from '../storyTools'
+import { createProject } from '../domain/storyTools'
 import type { StoryNode } from '../types'
 import { createLocalStorySource } from './localStorySource'
 

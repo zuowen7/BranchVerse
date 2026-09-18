@@ -3,7 +3,7 @@ import type {
   RankingMode,
   StoryBundle,
   StoryNode,
-} from './types'
+} from '../types'
 
 const LEGACY_STORY_ID = 'last-train'
 
@@ -62,31 +62,4 @@ export function rankNodes(
     }
     return popularityScore(b, likedNodeIds, localSignals, now) - popularityScore(a, likedNodeIds, localSignals, now) || idOrder
   })
-}
-
-export function branchLineage(node: StoryNode, nodeMap: Map<string, StoryNode>): StoryNode[] {
-  const lineage: StoryNode[] = []
-  let cursor: StoryNode | undefined = node
-  const seen = new Set<string>([node.id])
-
-  while (cursor?.parentId) {
-    const parent = nodeMap.get(cursor.parentId)
-    if (!parent || seen.has(parent.id)) break
-    lineage.unshift(parent)
-    seen.add(parent.id)
-    cursor = parent
-  }
-  return lineage
-}
-
-export function branchDepth(node: StoryNode): number {
-  return node.provenance?.depth ?? (node.kind === 'canon' ? 0 : 1)
-}
-
-export function directForkCount(node: StoryNode, nodes: StoryNode[]): number {
-  return nodes.filter(
-    (candidate) =>
-      candidate.provenance?.branchedFromNodeId === node.id ||
-      (candidate.kind !== 'canon' && candidate.parentId === node.id),
-  ).length
 }

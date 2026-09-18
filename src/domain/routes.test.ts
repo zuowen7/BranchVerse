@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import contract from '../../tests/fixtures/narrative-contract.json'
-import { branchLineage, popularityScore, rankNodes } from '../platform'
-import { parseProject } from '../storyTools'
+import { popularityScore, rankNodes } from './ranking'
+import { parseProject } from './storyTools'
 import type { StoryNode } from '../types'
-import { assertReadingGraph, normalizeRoutes } from './routes'
+import { assertReadingGraph, branchLineage, normalizeRoutes } from './routes'
 
 const nodes = contract.nodes as StoryNode[]
 const now = new Date(contract.asOf).getTime()

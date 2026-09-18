@@ -3,6 +3,10 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import ComposerFields from './components/ComposerFields.vue'
 import RouteChoices from './components/RouteChoices.vue'
 import { useCommunity } from './composables/useCommunity'
+/* Owned here, not by main.ts, so the local product never downloads it. main.ts loads this
+   component on demand for that reason. The .community-page scoping in architecture.test.ts
+   is now a second line of defence rather than the only one. */
+import './community.css'
 
 const RETRY_TICK_MS = 30_000
 

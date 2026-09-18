@@ -1,4 +1,5 @@
 import type { Outbox, QueuedPublication } from './domain/outbox'
+import { preserveUnreadable, readRaw, removeRaw, writeRaw } from './storageGuard'
 
 /**
  * Community publications that have not reached the server yet.
@@ -41,10 +42,8 @@ function isQueued(value: unknown): value is QueuedPublication {
  */
 export function loadOutbox(): Outbox {
   loadWarning = ''
-  let raw: string | null = null
-  try {
-    raw = localStorage.getItem(STORAGE_KEY)
-  } catch {
+  const { raw, available } = readRaw(STORAGE_KEY)
+  if (!available) {
     loadWarning = '浏览器暂不允许读取待发布队列。'
     return []
   }
@@ -72,25 +71,13 @@ export function loadOutbox(): Outbox {
 
 /** Keep the unreadable copy under its own key so a later save cannot destroy the evidence. */
 function preserve(raw: string): void {
-  try {
-    localStorage.setItem(`${STORAGE_KEY}:recovery:${crypto.randomUUID()}`, raw)
-  } catch {
-    loadWarning = '待发布队列异常，且原始数据无法另存。'
-  }
+  if (!preserveUnreadable(STORAGE_KEY, raw)) loadWarning = '待发布队列异常，且原始数据无法另存。'
 }
 
 export function saveOutbox(outbox: Outbox): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(outbox))
-  } catch {
-    loadWarning = '待发布队列尚未保存；请释放浏览器存储空间后重试。'
-  }
+  if (!writeRaw(STORAGE_KEY, outbox)) loadWarning = '待发布队列尚未保存；请释放浏览器存储空间后重试。'
 }
 
 export function clearOutbox(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    loadWarning = '待发布队列无法清除。'
-  }
+  if (!removeRaw(STORAGE_KEY)) loadWarning = '待发布队列无法清除。'
 }

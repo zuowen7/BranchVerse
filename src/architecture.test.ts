@@ -42,7 +42,13 @@ describe('architecture: the domain layer stays pure', () => {
   })
 
   it('is checking the modules it claims to check', () => {
-    expect(shipped.map((module) => module.name).sort()).toEqual(['dataSource.ts', 'outbox.ts', 'routes.ts'])
+    expect(shipped.map((module) => module.name).sort()).toEqual([
+      'dataSource.ts',
+      'outbox.ts',
+      'ranking.ts',
+      'routes.ts',
+      'storyTools.ts',
+    ])
   })
 })
 
