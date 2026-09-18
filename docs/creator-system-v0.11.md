@@ -641,7 +641,12 @@ Story owner 的 derivation_policy 不能单独代表 community author 的授权�
 
 第一版规则：
 
-- derive API 同时检查 Story.derivation_policy 与 source content 是否 derivation-eligible；
+- Canon source：Story.derivation_policy=open 即可，因为 Canon author 必须是 Story owner；
+- Community source：除 Story.derivation_policy=open 外，source node 还必须记录作者明确允许站内独立衍生；
+- 推荐 Node 字段：`derivation_permission = story_only | in_platform`；
+- 既有 community nodes migration 默认 `story_only`，不能把旧内容静默变成已授权衍生；
+- 新 community publish 时 UI 明确展示并记录作者选择；
+- derive API 同时检查 Story.derivation_policy 与 source content eligibility；
 - source node 的直接 author 永久保留 attribution；
 - source ancestry 继续通过 provenance 可追溯；
 - derivation_policy 从 open 改为 closed 只阻止未来 Variant，不破坏已经创建的 Variant；
@@ -767,6 +772,32 @@ Service 必须额外验证：
 - source Story/content 当前允许 derive。
 
 Node ids / 现有 provenance 不变。
+
+## 8.4 nodes 的治理与衍生授权字段
+
+为了让“隐藏内容”和“从 community route 开新世界”真正可实现，Node 需要两个独立概念：
+
+~~~sql
+ALTER TABLE nodes ADD COLUMN moderation_state TEXT NOT NULL DEFAULT 'active'
+  CHECK (moderation_state IN ('active', 'hidden', 'redacted'));
+
+ALTER TABLE nodes ADD COLUMN derivation_permission TEXT NOT NULL DEFAULT 'story_only'
+  CHECK (derivation_permission IN ('story_only', 'in_platform'));
+~~~
+
+语义：
+
+~~~text
+moderation_state
+→ 平台是否允许正常展示/继续创作
+
+derivation_permission
+→ community author 是否允许该 node 成为独立 Variant Story 的 source
+~~~
+
+Canon node 的独立衍生授权由 Story owner 的 `derivation_policy` 决定，不需要 community consent 字段。
+
+既有 community nodes 默认 `story_only`，避免对历史内容做追溯式授权。
 
 # 9. 后端分层
 
@@ -1721,7 +1752,7 @@ POST /stories
 - derivation_policy=closed 时拒绝；
 - source node 不可见时拒绝；
 - source content 不具备 derivation eligibility 时拒绝；
-- community-node derivation 必须满足站内 remix/attribution 规则，否则首版仅开放 Canon source；
+- community source 必须 `derivation_permission=in_platform` 并满足 attribution 规则；
 - 不复制 source Story 的全部 nodes；
 - Story lineage 可从多级 Variant 追溯到 Original。
 
@@ -1753,7 +1784,9 @@ POST /stories
 - published + closed -> 拒绝；
 - draft -> community 发布拒绝；
 - archived -> community 发布拒绝；
-- open -> closed 不删除已有 community routes。
+- open -> closed 不删除已有 community routes；
+- 既有 community node 未明确 in_platform 授权时不能成为 Variant source；
+- 新 community publish 的 derivation consent 被持久化。
 
 ## Migration
 
