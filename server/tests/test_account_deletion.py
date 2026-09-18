@@ -109,7 +109,7 @@ def test_the_deleted_account_cannot_sign_in_again(app, service):
         service.delete(account["id"])
 
         assert client.get("/api/v1/auth/me").status_code == 401
-        assert client.post("/api/v1/auth/login", json={"handle": "writer", "password": "a-long-enough-password"}).status_code == 401
+        assert client.post("/api/v1/auth/login", json={"identifier": "writer", "password": "a-long-enough-password"}).status_code == 401
 
 
 def test_another_authors_route_keeps_working_after_the_deletion(app, service):
@@ -165,7 +165,7 @@ def test_the_anonymised_author_cannot_be_signed_in_as_or_registered(app, service
         service.delete(account["id"])
 
         # No credentials exist for it, so there is nothing to guess.
-        assert client.post("/api/v1/auth/login", json={"handle": "deleted", "password": "a-long-enough-password"}).status_code == 401
+        assert client.post("/api/v1/auth/login", json={"identifier": "deleted", "password": "a-long-enough-password"}).status_code == 401
         # And the handle cannot be taken by someone else either.
         taken = client.post("/api/v1/auth/register", json={
             "handle": "deleted", "display_name": "Not them", "password": "a-long-enough-password",

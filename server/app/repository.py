@@ -16,9 +16,22 @@ class AccountRepository:
         return as_dict(conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone())
 
     def get_account(self, conn: sqlite3.Connection, handle: str) -> dict | None:
+        """The account row plus its password hash, looked up by handle."""
         return as_dict(conn.execute(
             "SELECT users.*, auth_accounts.password_hash FROM users JOIN auth_accounts ON auth_accounts.user_id = users.id WHERE users.handle = ?",
             (handle,),
+        ).fetchone())
+
+    def get_account_by_email(self, conn: sqlite3.Connection, email: str) -> dict | None:
+        """The same row, looked up by the address instead.
+
+        A plain equality match and not a case-insensitive one: the address is folded on the way in
+        (see `RegisterIn.normalise_email`), so the fold has already happened by the time it gets
+        here, and `users_email_unique` covers the lookup.
+        """
+        return as_dict(conn.execute(
+            "SELECT users.*, auth_accounts.password_hash FROM users JOIN auth_accounts ON auth_accounts.user_id = users.id WHERE users.email = ?",
+            (email,),
         ).fetchone())
 
     def handle_exists(self, conn: sqlite3.Connection, handle: str) -> bool:

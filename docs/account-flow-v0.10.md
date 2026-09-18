@@ -1,6 +1,6 @@
 # BranchVerse v0.10 账号体系重构规划
 
-> Status: planned
+> Status: planned（Slice 2「登录 identifier」已实现，回归测试见 `server/tests/test_login_identifier.py`；其余 slice 未开始）
 >
 > Scope: 账号注册、邮箱验证、登录、找回密码、跨标签页状态同步、待执行动作恢复。
 >
@@ -1292,7 +1292,8 @@ register
 
 - afterSignIn 旧的无条件 pendingAction 消费；
 - 旧 authMode 逻辑；
-- 重复 emailVerified 推断。
+- 重复 emailVerified 推断；
+- `LoginIn` 上 `handle` → `identifier` 的过渡别名（§12「修改」的兼容期到此结束）。
 
 更新：
 

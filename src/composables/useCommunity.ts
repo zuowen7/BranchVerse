@@ -20,7 +20,7 @@ type PendingAction =
 /** The slice of the auth adapter this composable drives, so a test can fake only what is called. */
 export interface CommunityAuth {
   me(): Promise<CreatorProfile>
-  login(input: { handle: string; password: string }): Promise<CreatorProfile>
+  login(input: { identifier: string; password: string }): Promise<CreatorProfile>
   register(input: { handle: string; password: string; displayName?: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }): Promise<CreatorProfile>
   requestVerification(email: string): Promise<void>
   verify(token: string): Promise<CreatorProfile>
@@ -62,7 +62,10 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const message = ref('正在连接社区…')
   // `companyWebsite` is the hidden field a person cannot reach; it is only ever filled by
   // something filling every input, which is the signal. See the register form.
-  const authDraft = reactive({ handle: '', displayName: '', email: '', password: '', companyWebsite: '' })
+  // `identifier` is the login field and carries either credential; `handle` is the name being
+  // created at registration. They are separate fields because they are separate questions, and
+  // the mode decides which one the form asks - see CommunityApp's account form.
+  const authDraft = reactive({ identifier: '', handle: '', displayName: '', email: '', password: '', companyWebsite: '' })
   const verifyNotice = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const verifying = ref(false)
   const resendState = ref<'idle' | 'sending' | 'sent'>('idle')
@@ -347,9 +350,12 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     authError.value = ''
     authDraft.handle = authDraft.handle.trim().replace(/^@/, '')
     authDraft.email = authDraft.email.trim()
+    // Only the "@" a reader typed in front of their own name comes off here. Which credential
+    // this is - address or handle - is the server's call, and it does its own folding.
+    authDraft.identifier = authDraft.identifier.trim().replace(/^@/, '')
     if (authMode.value === 'login') {
       try {
-        user.value = await auth.login(authDraft)
+        user.value = await auth.login({ identifier: authDraft.identifier, password: authDraft.password })
       } catch (error) {
         authError.value = errorText(error)
         return

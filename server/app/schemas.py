@@ -166,12 +166,53 @@ class RequestVerifyTokenIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    handle: str = Field(min_length=2, max_length=32)
+    """Signing in, with whichever credential the reader remembers.
+
+    An account has two names: the handle, which signs people in and renders as `@handle`, and the
+    address, which is where a password reset would go. Asking for one of them specifically is a
+    question a returning reader has to answer before they can answer the one that matters, and
+    they will guess wrong. So the field takes either, and the server works out which it was given.
+
+    `handle` is still accepted, and only for the rest of the changeover: the frontend and this API
+    ship in one process, so the only client still sending it is a tab that loaded before the
+    deploy. Remove it once that is no longer possible - see docs/account-flow-v0.10.md.
+    """
+
+    identifier: str = Field(min_length=2, max_length=254)
     password: str = Field(min_length=8, max_length=128)
 
-    # Same rule as registration: a handle that cannot be created must not be a shape login
-    # accepts, or the two would disagree about what an account name is.
-    _check_handle = field_validator("handle")(normalise_handle)
+    @model_validator(mode="before")
+    @classmethod
+    def accept_the_previous_field_name(cls, values):
+        if isinstance(values, dict) and "identifier" not in values and "handle" in values:
+            return {**values, "identifier": values["handle"]}
+        return values
+
+    @field_validator("identifier", mode="before")
+    @classmethod
+    def normalise_identifier(cls, value):
+        """Trim it, fold an address the way registration folds it, and hold a handle to the same
+        shape registration does.
+
+        Which rule applies is decided by the "@" and by nothing else: an address is the only
+        identifier that may contain one, because a handle may not. That is a statement about
+        *shape*, and it is not how the lookup decides where to look - see AuthService.login.
+        """
+        if not isinstance(value, str):
+            return value
+        identifier = value.strip()
+        if "@" in identifier:
+            # Registration stores the address folded, so signing in has to fold it too or the
+            # account a reader just created would be unreachable from the keyboard they typed it
+            # on. 254 is the length an address may have; a handle's shorter bound would lock out
+            # anyone whose address is longer than it.
+            return identifier.lower()
+        handle = normalise_handle(identifier)
+        # The same bounds the register schema enforces on a handle. A shape login accepts but
+        # registration refuses would be two different ideas of what an account name is.
+        if not 2 <= len(handle) <= 32:
+            raise ValueError("用户名长度必须是 2 到 32 个字符")
+        return handle
 
 
 class StoryCreate(BaseModel):

@@ -129,8 +129,12 @@ export function registerCommunityUser(input: { handle: string; displayName?: str
   })
 }
 
-export function loginCommunityUser(input: { handle: string; password: string }) {
-  return request<CommunityUser>('/auth/login', { method: 'POST', body: JSON.stringify({ handle: input.handle, password: input.password }) })
+/** Sign in with either credential on the account: the address or the handle.
+ *
+ *  One field rather than two, and the server works out which it was given - see LoginIn on the
+ *  server for why the client is not the one deciding. */
+export function loginCommunityUser(input: { identifier: string; password: string }) {
+  return request<CommunityUser>('/auth/login', { method: 'POST', body: JSON.stringify({ identifier: input.identifier, password: input.password }) })
 }
 
 /** Ask for another verification link. The server answers 202 whether or not the address exists,

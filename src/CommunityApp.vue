@@ -278,7 +278,15 @@ onUnmounted(() => {
         <small>COMMUNITY ACCOUNT</small>
         <h2>{{ authMode === 'login' ? '登录社区' : '创建社区账号' }}</h2>
         <p>账号密码只用于确认你的作者身份。</p>
-        <label>
+        <!-- One credential, two names. Signing in takes whichever the reader remembers, so the
+             field says so and accepts an address as well as a handle. Registration is where a
+             handle is created, so there the field is only the handle. -->
+        <label v-if="authMode === 'login'">
+          邮箱或用户名
+          <input v-model="authDraft.identifier" minlength="2" maxlength="254" required autocomplete="username" placeholder="you@example.com 或 用户名" />
+          <small class="field-note">注册时填的邮箱或用户名，任选一个。</small>
+        </label>
+        <label v-else>
           用户名
           <input v-model="authDraft.handle" minlength="2" maxlength="32" required autocomplete="username" />
           <!-- Stated up front rather than revealed by a rejection, and it says what the name is

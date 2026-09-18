@@ -133,7 +133,7 @@ def test_a_refused_registration_leaves_no_account_behind(app_factory, outcome):
 
     with TestClient(app) as client:
         client.post("/api/v1/auth/register", json=body(bot_check={"token": "a-token"}))
-        login = client.post("/api/v1/auth/login", json={"handle": "writer", "password": "a-long-enough-password"})
+        login = client.post("/api/v1/auth/login", json={"identifier": "writer", "password": "a-long-enough-password"})
 
     assert login.status_code in (401, 400), login.text
 
@@ -287,7 +287,7 @@ def test_a_trapped_registration_leaves_no_account_behind(app_factory):
 
     with TestClient(app) as client:
         client.post("/api/v1/auth/register", json=body(company_website="x", bot_check={"token": "a-token"}))
-        login = client.post("/api/v1/auth/login", json={"handle": "writer", "password": "a-long-enough-password"})
+        login = client.post("/api/v1/auth/login", json={"identifier": "writer", "password": "a-long-enough-password"})
 
     assert login.status_code == 401
 

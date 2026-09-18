@@ -144,7 +144,7 @@ def test_a_v05_database_becomes_a_working_installation(deployed, links):
         assert len(list(deployed.parent.glob("branchverse.db.backup-*.sqlite3"))) == 1
 
         assert client.get("/api/v1/stories/legacy-story").status_code == 200
-        signed_in = client.post("/api/v1/auth/login", json={"handle": "legacy-owner", "password": LEGACY_PASSWORD})
+        signed_in = client.post("/api/v1/auth/login", json={"identifier": "legacy-owner", "password": LEGACY_PASSWORD})
         assert signed_in.status_code == 200, signed_in.text
         assert signed_in.json()["email"] is None and signed_in.json()["email_verified"] is False
         # No address means nothing to confirm, so this account is not stranded by the gate.

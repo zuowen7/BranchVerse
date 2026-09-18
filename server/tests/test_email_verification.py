@@ -431,7 +431,7 @@ def test_an_account_that_predates_email_registration_is_not_locked_out(site, tmp
             conn.execute("UPDATE users SET email = NULL, email_verified_at = NULL WHERE handle = 'old'")
         # The same deployment with the gate on, as a real HTTPS one would be.
         app.state.settings = replace(app.state.settings, require_verified_email=True)
-        session = client.post("/api/v1/auth/login", json={"handle": "old", "password": "a-long-enough-password"})
+        session = client.post("/api/v1/auth/login", json={"identifier": "old", "password": "a-long-enough-password"})
         published = client.post("/api/v1/stories/last-train/nodes", json={**BRANCH, "title": "继续"})
 
     assert session.status_code == 200

@@ -61,7 +61,7 @@ def test_spent_events_budget_does_not_disturb_reading_or_auth(app_factory):
         assert client.get("/api/v1/stories").status_code == 200
         assert client.get("/api/v1/nodes/station").status_code == 200
         # The auth budget is a different budget: exhausting one cannot lock the other.
-        assert client.post("/api/v1/auth/login", json={"handle": "nobody", "password": "wrong-password"}).status_code == 401
+        assert client.post("/api/v1/auth/login", json={"identifier": "nobody", "password": "wrong-password"}).status_code == 401
 
 
 def test_forwarded_addresses_get_independent_event_budgets(app_factory):

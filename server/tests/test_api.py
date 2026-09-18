@@ -99,8 +99,8 @@ def test_registration_login_logout_and_duplicate_handle(client):
     assert client.post("/api/v1/auth/register", json={"handle": "leo", "display_name": "Other", "password": "correct-horse-battery"}).status_code == 409
     assert client.post("/api/v1/auth/logout").status_code == 204
     assert client.get("/api/v1/auth/me").status_code == 401
-    assert client.post("/api/v1/auth/login", json={"handle": "leo", "password": "wrong-password"}).status_code == 401
-    assert client.post("/api/v1/auth/login", json={"handle": "leo", "password": "correct-horse-battery"}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"identifier": "leo", "password": "wrong-password"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"identifier": "leo", "password": "correct-horse-battery"}).status_code == 200
 
 
 def test_writes_require_login_and_likes_follow_the_session(client, clients):
@@ -117,7 +117,7 @@ def test_writes_require_login_and_likes_follow_the_session(client, clients):
     assert anonymous.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is False
     reader.post("/api/v1/auth/logout")
     assert reader.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is False
-    reader.post("/api/v1/auth/login", json={"handle": "reader", "password": "correct-horse-battery"})
+    reader.post("/api/v1/auth/login", json={"identifier": "reader", "password": "correct-horse-battery"})
     assert reader.get("/api/v1/nodes/ask-stay").json()["viewer_has_liked"] is True
     assert reader.request("DELETE", "/api/v1/nodes/ask-stay/reactions/like").json()["viewer_has_liked"] is False
 

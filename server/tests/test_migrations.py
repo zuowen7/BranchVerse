@@ -130,7 +130,7 @@ def test_legacy_migration_preserves_content_identity_and_live_accounts(tmp_path,
         assert client.get("/api/v1/auth/me").json()["id"] == "legacy-owner"
         assert client.get("/api/v1/nodes/route-b").json()["viewer_has_liked"] is True
         client.cookies.clear()
-        assert client.post("/api/v1/auth/login", json={"handle": "legacy-owner", "password": "legacy-password"}).status_code == 200
+        assert client.post("/api/v1/auth/login", json={"identifier": "legacy-owner", "password": "legacy-password"}).status_code == 200
 
 
 @pytest.mark.parametrize("invalid", ["cycle", "missing-parent", "cross-story", "extra-root"])

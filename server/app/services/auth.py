@@ -18,11 +18,11 @@ from ..schemas import RegisterIn
 PASSWORD_HASHER = PasswordHasher()
 SESSION_DAYS = 30
 
-# Verified against when no account matches the handle, so a login for a handle that does not exist
-# costs the same Argon2 work as one for a handle that does. Without it the miss returns before any
-# hashing and answers measurably faster, which turns response time into an oracle for "does this
-# person have an account here". Computed once at import, with the same hasher settings as a real
-# account, so the work is comparable.
+# Verified against when no account matches the identifier, so a login for an account that does not
+# exist costs the same Argon2 work as one for an account that does. Without it the miss returns
+# before any hashing and answers measurably faster, which turns response time into an oracle for
+# "does this person have an account here". Computed once at import, with the same hasher settings as
+# a real account, so the work is comparable.
 _DUMMY_HASH = PASSWORD_HASHER.hash("a-password-that-is-never-anyones")
 
 
@@ -53,20 +53,33 @@ class AuthService:
             token = self._create_session(conn, user["id"])
         return user, token
 
-    def login(self, handle: str, password: str) -> tuple[dict, str]:
+    def login(self, identifier: str, password: str) -> tuple[dict, str]:
+        """Sign in by address or by handle.
+
+        The address is tried first and the handle second, both times, rather than deciding from the
+        "@" which one this is: a guess is a rule that can be wrong, while the lookup it saves is one
+        indexed query. A handle may not contain an "@", so the two can never name different
+        accounts and the order cannot change who is signed in.
+
+        Whichever way it misses, the answer is the same one and the same amount of work, because
+        both are answers to "does this person have an account here". See _DUMMY_HASH.
+        """
         with self.repository.db.connect() as conn:
-            account = self.accounts.get_account(conn, handle)
+            account = (
+                self.accounts.get_account_by_email(conn, identifier)
+                or self.accounts.get_account(conn, identifier)
+            )
         if account is None:
             # Spend the same work a real account would, then answer identically. See _DUMMY_HASH.
             try:
                 PASSWORD_HASHER.verify(_DUMMY_HASH, password)
             except (InvalidHash, VerificationError):
                 pass
-            raise Unauthorized("invalid handle or password")
+            raise Unauthorized("invalid identifier or password")
         try:
             PASSWORD_HASHER.verify(account["password_hash"], password)
         except (InvalidHash, VerificationError) as exc:
-            raise Unauthorized("invalid handle or password") from exc
+            raise Unauthorized("invalid identifier or password") from exc
         new_hash = PASSWORD_HASHER.hash(password) if PASSWORD_HASHER.check_needs_rehash(account["password_hash"]) else None
         with self.repository.db.transaction() as conn:
             if new_hash:

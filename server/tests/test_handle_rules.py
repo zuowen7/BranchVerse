@@ -102,7 +102,7 @@ def test_a_chinese_handle_can_sign_in(client):
     assert register(client, "槐序").status_code == 201
     client.cookies.clear()
 
-    signed_in = client.post("/api/v1/auth/login", json={"handle": "槐序", "password": PASSWORD})
+    signed_in = client.post("/api/v1/auth/login", json={"identifier": "槐序", "password": PASSWORD})
 
     assert signed_in.status_code == 200, signed_in.text
     assert signed_in.json()["handle"] == "槐序"
@@ -111,7 +111,7 @@ def test_a_chinese_handle_can_sign_in(client):
 def test_login_applies_the_same_rule_as_registration(client):
     """A shape login accepts but registration refuses would be two different ideas of what an
     account name is."""
-    refused = client.post("/api/v1/auth/login", json={"handle": "lеo", "password": PASSWORD})
+    refused = client.post("/api/v1/auth/login", json={"identifier": "lеo", "password": PASSWORD})
 
     assert refused.status_code == 422
 
@@ -128,7 +128,7 @@ def test_an_existing_latin_account_is_unaffected(client):
     """Nothing already in the database becomes invalid."""
     assert register(client, "legacy-owner").status_code == 201
     client.cookies.clear()
-    signed_in = client.post("/api/v1/auth/login", json={"handle": "legacy-owner", "password": PASSWORD})
+    signed_in = client.post("/api/v1/auth/login", json={"identifier": "legacy-owner", "password": PASSWORD})
 
     assert signed_in.status_code == 200
 

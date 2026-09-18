@@ -89,7 +89,17 @@ describe('API boundary', () => {
 
   it('reports validation text without echoing the invalid password input', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: [{ msg: 'Too short', input: 'secret' }] }), { status: 422 })))
-    await expect(loginCommunityUser({ handle: 'aa', password: 'secret' })).rejects.toEqual(new ApiError(422, 'Too short'))
+    await expect(loginCommunityUser({ identifier: 'aa', password: 'secret' })).rejects.toEqual(new ApiError(422, 'Too short'))
+  })
+
+  it('sends the login credential as an identifier, because the server decides which one it is', async () => {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+    await loginCommunityUser({ identifier: 'reader@example.com', password: 'a-long-password' })
+
+    const init = (fetcher.mock.calls[0] as unknown as [string, RequestInit])[1]
+    expect(fetcher.mock.calls[0][0]).toBe('/api/v1/auth/login')
+    expect(JSON.parse(init.body as string)).toEqual({ identifier: 'reader@example.com', password: 'a-long-password' })
   })
 
   it('requests only direct children for navigation', async () => {

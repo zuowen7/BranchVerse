@@ -103,6 +103,16 @@ describe('community reader and auth continuation', () => {
     expect(app.composerOpen.value).toBe(false)
   })
 
+  it('signs in with whatever the reader typed, and leaves the choice of credential to the server', async () => {
+    const { app, auth } = await reading()
+    app.requestLogin()
+    Object.assign(app.authDraft, { identifier: '  reader@example.com  ', password: 'a-long-password' })
+
+    await app.submitAuth()
+
+    expect(auth.login).toHaveBeenCalledWith({ identifier: 'reader@example.com', password: 'a-long-password' })
+  })
+
   it('registers and opens the requested composer at the same reading position', async () => {
     const { app, auth } = await reading()
     app.openComposer()

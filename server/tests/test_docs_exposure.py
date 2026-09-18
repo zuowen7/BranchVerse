@@ -33,4 +33,4 @@ def test_disabling_documentation_leaves_the_api_intact(tmp_path, monkeypatch):
     with TestClient(_app(tmp_path, monkeypatch, docs_enabled=False)) as client:
         assert client.get("/health").json()["ok"] is True
         assert isinstance(client.get("/api/v1/stories").json(), list)
-        assert client.post("/api/v1/auth/login", json={"handle": "nobody", "password": "wrong-password"}).status_code == 401
+        assert client.post("/api/v1/auth/login", json={"identifier": "nobody", "password": "wrong-password"}).status_code == 401

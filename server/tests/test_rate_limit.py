@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.services.rate_limit import RateLimitDecision, RateLimitPolicy, SlidingWindowLimiter
 
-WRONG_CREDENTIALS = {"handle": "nobody", "password": "wrong-password"}
+WRONG_CREDENTIALS = {"identifier": "nobody", "password": "wrong-password"}
 GOOD_PASSWORD = "correct-horse-battery"
 
 
@@ -195,7 +195,7 @@ def test_register_and_login_keep_separate_budgets(app_factory):
         exhausted = client.post("/api/v1/auth/register", json={
             "handle": "reader9", "display_name": "Reader", "bio": "", "password": GOOD_PASSWORD,
         })
-        still_allowed = client.post("/api/v1/auth/login", json={"handle": "reader0", "password": GOOD_PASSWORD})
+        still_allowed = client.post("/api/v1/auth/login", json={"identifier": "reader0", "password": GOOD_PASSWORD})
 
     assert exhausted.status_code == 429
     assert still_allowed.status_code == 200
@@ -206,15 +206,30 @@ def test_a_successful_login_also_consumes_the_budget(app_factory):
         client.post("/api/v1/auth/register", json={
             "handle": "reader", "display_name": "Reader", "bio": "", "password": GOOD_PASSWORD,
         })
-        assert client.post("/api/v1/auth/login", json={"handle": "reader", "password": GOOD_PASSWORD}).status_code == 200
+        assert client.post("/api/v1/auth/login", json={"identifier": "reader", "password": GOOD_PASSWORD}).status_code == 200
 
-        assert client.post("/api/v1/auth/login", json={"handle": "reader", "password": GOOD_PASSWORD}).status_code == 429
+        assert client.post("/api/v1/auth/login", json={"identifier": "reader", "password": GOOD_PASSWORD}).status_code == 429
+
+
+def test_a_login_by_address_spends_the_same_budget_as_one_by_handle(app_factory):
+    """The identifier has an address lookup and a handle lookup behind it. Neither may become a
+    way around the throttle, which is the whole reason the check runs before the password work."""
+    with TestClient(app_factory(attempts=1)) as client:
+        client.post("/api/v1/auth/register", json={
+            "handle": "reader", "display_name": "Reader", "bio": "", "password": GOOD_PASSWORD,
+            "email": "reader@example.com",
+        })
+        by_address = client.post("/api/v1/auth/login", json={"identifier": "reader@example.com", "password": GOOD_PASSWORD})
+        by_handle = client.post("/api/v1/auth/login", json={"identifier": "reader", "password": GOOD_PASSWORD})
+
+    assert by_address.status_code == 200
+    assert by_handle.status_code == 429
 
 
 def test_a_rejected_payload_does_not_consume_the_budget(app_factory):
     with TestClient(app_factory(attempts=2)) as client:
         for _ in range(5):
-            invalid = client.post("/api/v1/auth/login", json={"handle": "x", "password": "short"})
+            invalid = client.post("/api/v1/auth/login", json={"identifier": "x", "password": "short"})
             assert invalid.status_code == 422
 
         assert client.post("/api/v1/auth/login", json=WRONG_CREDENTIALS).status_code == 401
@@ -249,7 +264,7 @@ def test_reading_and_logging_out_are_never_throttled(app_factory):
 
 
 def test_end_to_end_account_journey_survives_throttling(app_factory):
-    credentials = {"handle": "journey", "password": GOOD_PASSWORD}
+    credentials = {"identifier": "journey", "password": GOOD_PASSWORD}
 
     with TestClient(app_factory(attempts=3)) as client:
         registration = client.post("/api/v1/auth/register", json={

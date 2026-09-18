@@ -140,7 +140,7 @@ def register(payload: RegisterIn, request: Request, response: Response) -> dict:
 @router.post("/login", response_model=UserOut)
 def login(payload: LoginIn, request: Request, response: Response) -> dict:
     _enforce_rate_limit(request, "login")
-    user, token = request.app.state.auth.login(payload.handle, payload.password)
+    user, token = request.app.state.auth.login(payload.identifier, payload.password)
     set_session_cookie(request, response, token)
     return _user_out(user)
 

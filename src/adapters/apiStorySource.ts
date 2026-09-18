@@ -37,7 +37,7 @@ function accountFromApi(user: CommunityUser): CreatorProfile {
 
 export const communityAuth = {
   me: async () => accountFromApi(await getCommunityUser()),
-  login: async (input: { handle: string; password: string }) => accountFromApi(await loginCommunityUser(input)),
+  login: async (input: { identifier: string; password: string }) => accountFromApi(await loginCommunityUser(input)),
   register: async (input: { handle: string; password: string; displayName?: string; email?: string; botCheck?: BotCheckAnswer | null; companyWebsite?: string }) =>
     accountFromApi(await registerCommunityUser(input)),
   requestVerification: requestVerificationEmail,
