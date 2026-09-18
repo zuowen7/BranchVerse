@@ -15,6 +15,33 @@ checkout has none, so `npm run dev` keeps using the Vite dev server and its `/ap
 Building locally (`npm run build`) does make the API serve the frontend at `:8000` — that
 is the production behaviour, exercising it locally is intentional.
 
+## Pinned dependencies and the generated lock
+
+`server/requirements.txt` is a **generated lock**, not a file to edit by hand. It pins
+`server/requirements.in` plus every transitive dependency, so the image, CI and a local
+virtualenv resolve to one identical set. Editing the lock directly works until the next
+regeneration silently reverts it.
+
+Regenerate it after changing `requirements.in`:
+
+```bash
+pip install uv==0.12.3
+uv pip compile server/requirements.in -o server/requirements.txt --universal --python-version 3.12
+```
+
+`--universal` is the part that matters, and `pip freeze` cannot replace it. This repository
+is developed on Windows and deployed on Linux, while `uvicorn[standard]` pulls `uvloop` and
+`httptools` on Linux only:
+
+- a lock resolved for Linux alone lists `uvloop` unconditionally and then fails to install
+  on a Windows development machine;
+- a freeze taken on Windows omits `uvloop` entirely, so the image would quietly fall back
+  to the slower pure-Python event loop.
+
+`--universal` records that split as markers (`uvloop==0.22.1 ; sys_platform != 'win32'`) in
+one file both platforms can install. CI regenerates the lock and fails if the result differs
+from what is committed, so the two files cannot drift apart unnoticed.
+
 ## Option A — self-hosted Docker (compose + Caddy)
 
 1. Create `.env` next to `docker-compose.yml`:

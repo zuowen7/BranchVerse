@@ -1,0 +1,10 @@
+# Direct dependencies only - this is the file a human edits.
+#
+# requirements.txt next to it is the generated lock. It pins these five and every
+# transitive dependency they pull in, so the image, CI and local development resolve to
+# one set. Regenerate it after editing this file (see docs/deployment.md).
+fastapi==0.141.1
+uvicorn[standard]==0.53.0
+httpx==0.28.1
+pytest==8.4.2
+argon2-cffi==25.1.0

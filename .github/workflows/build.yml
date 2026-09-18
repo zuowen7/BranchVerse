@@ -29,6 +29,20 @@ jobs:
       - run: PYTHONPATH=. pytest -q
         working-directory: server
 
+  lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      # Pinned deliberately: the resolver output is the thing being compared, so bumping
+      # this line means regenerating the lock in the same change.
+      - run: pip install uv==0.12.3
+      - run: uv pip compile server/requirements.in -o server/requirements.txt --universal --python-version 3.12
+      - name: The committed lock must match requirements.in
+        run: git diff --exit-code -- server/requirements.txt
+
   image:
     runs-on: ubuntu-24.04
     steps:
