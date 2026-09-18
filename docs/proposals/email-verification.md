@@ -158,19 +158,87 @@ account costs more than it is worth on a story platform, and that the register e
 be used as a free bulk-email or storage primitive.
 
 
+## Provider choice: GeeTest, not Turnstile
+
+Turnstile was the wrong default for this product's audience. Cloudflare's own status page carries
+recurring incidents for mainland China traffic — [challenge pages failing in
+China](https://www.cloudflarestatus.com/incidents/p9yqc6m0n8vs), [China visitors unable to
+complete challenges](https://www.cloudflarestatus.com/incidents/rz0j479qms4q), [increased
+challenge failures on China
+Network](https://www.cloudflarestatus.com/incidents/p4zq3cvcc9rh). A visitor whose browser cannot
+load the widget never produces a token, and a missing token is a refusal, so **Turnstile behind a
+fail-closed gate locks out the primary audience**. That is why Chinese sites use GeeTest or a
+cloud vendor's slider rather than reCAPTCHA, and it is the same reason here.
+
+GeeTest v4 server-side validation, from the [vendor's API
+reference](https://docs.geetest.com/BehaviorVerification/apirefer/api/server/):
+
+```text
+POST http://gcaptcha4.geetest.com/validate?captcha_id={captcha_id}
+Content-Type: application/x-www-form-urlencoded
+
+lot_number, captcha_output, pass_token, gen_time, sign_token
+sign_token = HMAC-SHA256(key=captcha_key, message=lot_number).hexdigest()
+
+-> {"result": "success" | "fail", "reason": "...", "captcha_args": {...}}
+```
+
+The four-outcome contract carries over unchanged, so the router, the error codes and the boundary
+tests do not. Only the transport differs.
+
+### The one place the vendor disagrees with this design
+
+GeeTest's own Python sample catches every exception and returns:
+
+```python
+except Exception:
+    gt_msg = {'result': 'success', 'reason': 'request geetest api fail'}
+```
+
+**Their reference implementation fails open**, with the comment that the business flow must not be
+blocked by a timeout. This design fails closed for Turnstile and the question is whether GeeTest
+should differ.
+
+The argument for copying them: a bot-protection outage becoming a registration outage is a real
+cost, and it is the vendor's own engineering judgement about their own availability.
+
+The argument for keeping fail-closed: an attacker who can degrade the verifier — by exhausting the
+server until calls time out — is then granted unlimited registration, and the failure is silent,
+which is the exact shape this project has refused everywhere else.
+
+**Decision: keep fail closed, and let the second layer carry the availability argument.** A
+registration that gets through during an outage still cannot publish until its address is
+verified, so the damage from an unavoidable outage is bounded by the email layer rather than by
+trusting an unverified response. When the failure is ours we say so with `503` and a distinct
+code, so it is visible rather than swallowed.
+
+If that proves too brittle in practice — GeeTest outages do happen — the honest fix is a
+circuit breaker that fails open *loudly and for a bounded window*, not an unconditional
+`except: success`.
+
+### Enablement
+
+`BRANCHVERSE_BOT_CHECK` selects the provider: `off` (default), `turnstile`, or `geetest`.
+`off` keeps local development and CI working with no account anywhere. With `geetest`,
+`BRANCHVERSE_GEETEST_CAPTCHA_ID` and `BRANCHVERSE_GEETEST_CAPTCHA_KEY` are required — a
+half-configured provider refuses at startup rather than accepting everything, because that
+failure is silent.
+
+
 ## Slices
 
-Turnstile comes first: it needs no proxy work, it is free with unlimited verifications, and
-registration is the endpoint bots target.
+The bot check now waits for the provider seam, since shipping Turnstile alone would have
+locked out the audience it was meant to protect.
 
-1. **Turnstile.** Server-side verification with a fail-closed refusal, the widget on the
-   register form, settings and validation, tests. Independent of everything below.
+1. **Provider seam and GeeTest.** Rename the outcome contract to something provider-neutral,
+   add `geetest.py` behind it, select with `BRANCHVERSE_BOT_CHECK`, and port the boundary tests
+   so both providers are held to the same table. Turnstile stays for overseas traffic.
 2. **Schema and mailer.** Migration, `Mailer` protocol, both backends, settings and validation,
    tests. No endpoint changes, so no behaviour change: a self-contained commit.
 3. **Endpoints and gate.** Registration takes an email and sends; resend; verify; publishing
    and story creation require a verified address.
-4. **Frontend.** Email field, verification route, and a standing "verify your address" notice
-   with a resend button.
+4. **Frontend.** Email field, the GeeTest widget on the register form, verification route, and a
+   standing "verify your address" notice with a resend button.
 5. **Deployment.** Resend settings in `.env.example`, the deploy checklist, and the SPF/DKIM
    records the sending domain needs — without those, the mail arrives in spam and the feature
    is indistinguishable from broken.
