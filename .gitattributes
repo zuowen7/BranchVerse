@@ -1,0 +1,5 @@
+# The repository stores LF. Without this, core.autocrlf=true rewrites these files as CRLF on
+# checkout while uv writes them as LF, so git reports a modification whose content is
+# byte-identical - every time the lock is regenerated.
+server/requirements*.in  text eol=lf
+server/requirements*.txt text eol=lf
