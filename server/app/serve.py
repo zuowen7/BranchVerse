@@ -25,6 +25,8 @@ import socket
 
 import uvicorn
 
+from .logging_setup import configure_logging
+
 DEFAULT_PORT = 8000
 
 
@@ -53,6 +55,10 @@ def resolve_port() -> int:
 
 
 def main() -> None:
+    # The application's own records need a handler before anything else runs: uvicorn configures
+    # only its own loggers, and the console mailer's verification link is an INFO record.
+    # See app/logging_setup.py.
+    configure_logging()
     port = resolve_port()
     host = os.environ.get("HOST", "::")
     config = uvicorn.Config("app.main:app", host=host, port=port, log_level="info")

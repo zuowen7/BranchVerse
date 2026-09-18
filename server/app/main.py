@@ -16,6 +16,7 @@ from .config import load_settings
 from .database import Database
 from .errors import BusinessError
 from .geetest import verify_geetest
+from .logging_setup import configure_logging
 from .mailer import build_mailer
 from .repository import Repository
 from .routers import auth, interactions, stories
@@ -194,5 +195,10 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
 
     return app
 
+
+# Configured here as well as in `serve`, because this module is the entry point uvicorn is pointed
+# at in local development (`uvicorn app.main:app`). Without it the application's own records have
+# no handler and anything below WARNING is dropped - see app/logging_setup.py.
+configure_logging()
 
 app = create_app()
