@@ -215,6 +215,21 @@ v0.11 推荐引入 Vue Router，把正式产品变成唯一主入口。
 
 账号操作继续使用 modal 即可。
 
+### 3.1.1 Production deep-link contract
+
+引入 Vue Router 不能只改前端。
+
+当前生产镜像由 FastAPI `StaticFiles(html=True)` 提供静态文件，它不会自动把任意 `/story/... /search /studio/...` 路径回退到 `index.html`。
+
+Router slice 必须同时实现：
+
+- HTML navigation fallback 到 `index.html`；
+- `/api/*`、`/health`、docs/OpenAPI 不被 fallback；
+- 静态 asset 404 仍然是真 404；
+- direct URL open / refresh / back / forward 测试。
+
+否则开发环境里能点开的 Vue Router 页面，部署后直接刷新会 404。
+
 ---
 
 ## 3.2 原 local-first demo 怎么处理
