@@ -337,8 +337,9 @@ user != null && 已满足服务端激活条件
   "account_state": "verification-pending",
   "capabilities": {
     "can_like": true,
-    "can_publish": false,
-    "can_create_story": false
+    "can_publish_route": false,
+    "can_derive_story": false,
+    "can_create_original_story": false
   }
 }
 ~~~
@@ -813,8 +814,9 @@ def capabilities_for(user, settings) -> dict:
 ~~~json
 {
   "can_like": true,
-  "can_publish": true,
-  "can_create_story": true
+  "can_publish_route": true,
+  "can_derive_story": true,
+    "can_create_original_story": false
 }
 ~~~
 
@@ -824,27 +826,41 @@ def capabilities_for(user, settings) -> dict:
 
 ~~~text
 can_like = false
-can_publish = false
-can_create_story = false
+can_publish_route = false
+can_derive_story = false
+can_create_original_story = false
 ~~~
 
 ### verification-pending
 
 ~~~text
 can_like = true
-can_publish = false
-can_create_story = false
+can_publish_route = false
+can_derive_story = false
+can_create_original_story = false
 ~~~
 
-### active
+### active Member
 
 ~~~text
 can_like = true
-can_publish = true
-can_create_story = true
+can_publish_route = true
+can_derive_story = true
+can_create_original_story = false
 ~~~
 
-未来 moderation/roles 可继续扩展，而无需修改前端账号模型。
+### active Creator
+
+~~~text
+can_like = true
+can_publish_route = true
+can_derive_story = true
+can_create_original_story = true
+~~~
+
+CreatorGrant 只影响最后一项。Canon 管理仍是资源级 ownership/policy 判断。
+
+未来 moderation/suspension 可继续收紧 capabilities，而无需让前端自行推断。
 
 ---
 
@@ -896,8 +912,9 @@ can_create_story = true
   "account_state": "active",
   "capabilities": {
     "can_like": true,
-    "can_publish": true,
-    "can_create_story": true
+    "can_publish_route": true,
+    "can_derive_story": true,
+    "can_create_original_story": false
   }
 }
 ~~~
@@ -1074,7 +1091,7 @@ routers/auth.py
 - register with required email -> user exists；
 - session exists；
 - account_state = verification-pending；
-- can_publish = false；
+- can_publish_route = false；
 - can_like = true。
 
 ### verification
