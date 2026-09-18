@@ -172,6 +172,9 @@ Creator status is therefore not required to own a Story. A member who derives a 
 Each Story owns two separate remix policies:
 
 - `branch_policy`: whether others may keep writing inside this Story.
-- `derivation_policy`: whether others may use a node from this Story to start an independent Variant Story.
+- `derivation_policy`: whether the Story owner allows new independent Variant Stories.
+- source-content eligibility: a community-authored node must also carry the author's explicit in-platform derivation permission before it can be used as a Variant source. Canon nodes are covered by the Story owner's policy.
 
 The product UI should never call this “forking”, even if internal code uses that metaphor.
+
+Remix permission is prospective: closing derivation stops new Variants but does not invalidate Variants that already exist. In-platform remix permission also does not imply external commercial rights or AI-training rights.
