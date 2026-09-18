@@ -1,20 +1,19 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
 import { apiStorySource, communityAuth } from '../adapters/apiStorySource'
 import { ApiError, checkCommunityApi, type BotCheckAnswer } from '../communityApi'
+import { clearDraft, loadDraft, saveDraft, type SavedDraft } from '../draftStorage'
+import { loadPendingAction, savePendingAction } from '../pendingActionStorage'
+import { createAuthSignals, type AuthSignalReason, type AuthSignals } from '../authSignals'
 import type { PublishRoute, StoryDataSource, StoryLineage } from '../domain/dataSource'
 import {
   classifyFailure, createQueuedPublication, heldForOtherAccounts, queuePublication,
   readyFor, recordAttempt, removePublication, revivePublication, type Outbox,
 } from '../domain/outbox'
 import { loadOutbox, saveOutbox } from '../outboxStorage'
-import type { Capabilities, CreatorProfile, RankingMode, StoryMeta, StoryNode } from '../types'
+import type { Capabilities, CreatorProfile, PendingAction, RankingMode, StoryMeta, StoryNode } from '../types'
 import { createBotCheck } from './useBotCheck'
 import { useComposer } from './useComposer'
 import { useReader } from './useReader'
-
-type PendingAction =
-  | { type: 'like'; storyId: string; nodeId: string; enabled: boolean }
-  | { type: 'publish' }
 
 /**
  * What the account modal is showing.
@@ -41,14 +40,22 @@ export interface Dependencies {
   health: () => Promise<boolean>
   newKey: () => string
   outbox: { load: () => Outbox; save: (outbox: Outbox) => void }
+  /** Where the half-written route and the interrupted intention survive a reload. */
+  drafts: { load: () => SavedDraft | null; save: (draft: SavedDraft) => void; clear: () => void }
+  pending: { load: () => PendingAction | null; save: (action: PendingAction | null) => void }
+  /** How another tab, or a window coming back into focus, tells this one to ask again. */
+  authSignals: AuthSignals
   now: () => Date
   botCheck: ReturnType<typeof createBotCheck>
 }
 
 export function useCommunity(dependencies: Partial<Dependencies> = {}) {
-  const { source, auth, health, newKey, outbox: outboxStore, now, botCheck } = {
+  const { source, auth, health, newKey, outbox: outboxStore, drafts, pending, authSignals, now, botCheck } = {
     source: apiStorySource, auth: communityAuth, health: checkCommunityApi,
     newKey: () => crypto.randomUUID(), outbox: { load: loadOutbox, save: saveOutbox },
+    drafts: { load: loadDraft, save: saveDraft, clear: clearDraft },
+    pending: { load: loadPendingAction, save: savePendingAction },
+    authSignals: createAuthSignals(),
     now: () => new Date(),
     // Constructed here, while the app mounts, because the vendor requires the widget to be
     // initialized during page load to collect the behavioural data it decides on. See useBotCheck.
@@ -95,7 +102,22 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const composerError = composer.error
   const composerContext = composer.target
   const draft = composer.draft
-  const pendingAction = ref<PendingAction | null>(null)
+  // The rule is the same one the outbox keeps: the draft only exists on the server once the
+  // reader has published it, and until then it exists here. So it is written down as it changes -
+  // a reload, or a confirmation link that pulls the reader into another tab and back, is the
+  // interruption this is for.
+  watch(draft, () => {
+    if (!composerOpen.value || !composerContext.value) { drafts.clear(); return }
+    drafts.save({
+      storyId: composerContext.value.storyId, nodeId: composerContext.value.node.id,
+      title: draft.title, choiceLabel: draft.choiceLabel, body: draft.body, ending: draft.ending,
+      updatedAt: now().toISOString(),
+    })
+  }, { deep: true })
+  const pendingAction = ref<PendingAction | null>(pending.load())
+  // Written down as it changes: an intention formed before a reload is still the reader's, and
+  // the flow that resumes it is the same one a sign-in uses.
+  watch(pendingAction, action => pending.save(action ?? null))
   const queued = ref<Outbox>(outboxStore.load())
   const heldBack = ref<Outbox>([])
   const flushing = ref(false)
@@ -313,6 +335,22 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     await performLike({ type: 'like', storyId: activeStory.value.id, nodeId: node.id, enabled: !node.viewerHasLiked })
   }
 
+  /**
+   * Put back what the reader was writing, if this is where they were writing it.
+   *
+   * Only on the way in, and only for the node the draft names: a draft is an intention about one
+   * node, and reopening it somewhere else would put the reader's own words in the wrong place,
+   * which reads as a bug in the story rather than as a recovered draft.
+   */
+  function restoreDraft() {
+    const saved = drafts.load()
+    if (!saved || !activeStory.value || !current.value) return
+    if (saved.storyId !== activeStory.value.id || saved.nodeId !== current.value.id) return
+    composer.show({ storyId: saved.storyId, node: current.value }, {
+      title: saved.title, choiceLabel: saved.choiceLabel, body: saved.body, ending: saved.ending,
+    })
+  }
+
   function openComposer(context = activeStory.value && current.value ? { storyId: activeStory.value.id, node: current.value } : null) {
     if (!context || navigating.value) return
     // A guest may write. The draft is theirs and lives in this browser; it is publishing that
@@ -490,6 +528,35 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   }
 
   /**
+   * Another tab - or this window coming back into focus - says the account may have changed.
+   *
+   * Focus says nothing on its own: it happens every time somebody alt-tabs. So it only asks when
+   * there is something to learn, which is an account still waiting on a link that may have been
+   * followed on a phone. A message from another tab is news, and is acted on as such.
+   */
+  async function refreshAccountFromSignal(reason: AuthSignalReason) {
+    if (!user.value) return
+    if (reason === 'focus' && accountState.value !== 'verification-pending') return
+    try {
+      user.value = await auth.me()
+    } catch {
+      // A session that has gone away in the meantime is not this function's news to break.
+      return
+    }
+    refreshHeldBack()
+    if (await tryResumePendingAction()) {
+      authView.value = 'login'
+      authOpen.value = false
+      message.value = '邮箱已确认，继续你刚才的操作。'
+    }
+  }
+
+  const stopSignals = authSignals.subscribe(reason => { void refreshAccountFromSignal(reason) })
+  // A composable driven outside a component - from a test - has no scope to clean up with, and
+  // subscribing is still the right thing there.
+  if (getCurrentScope()) onScopeDispose(stopSignals)
+
+  /**
    * "我已完成验证" - ask the server whether the link has been followed.
    *
    * Asking rather than assuming: the link may have been opened in another tab, another browser or
@@ -570,8 +637,10 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       if (user.value?.id === verified.id) {
         user.value = verified
         // The link was followed in this tab and the address is this account's, so what the
-        // confirmation was holding back can go ahead now.
+        // confirmation was holding back can go ahead now - here, and in every other tab that is
+        // waiting on the same account.
         refreshHeldBack()
+        authSignals.announce()
         if (await tryResumePendingAction()) authOpen.value = false
       }
       verifyNotice.value = {
@@ -610,6 +679,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
         const story = await source.getStory(storyId)
         await openStory(story, params.get('node') || story.rootId)
       }
+      restoreDraft()
       // A reload is exactly when a queued route needs another chance.
       await flushOutbox()
       // Last, so the outcome of the link is what the reader sees rather than being overwritten

@@ -94,6 +94,18 @@ export interface ReadingProgress {
   updatedAt: string
 }
 
+/**
+ * Something a reader asked for just before an account flow interrupted them.
+ *
+ * Named here rather than inside the composable because a store has to be able to hold it: the
+ * intention is written to sessionStorage so a reload or a confirmation link cannot lose it
+ * (docs/account-flow-v0.10.md section 7.2). `compose` is deliberately absent - writing needs no
+ * account, so there is nothing for a sign-in to release.
+ */
+export type PendingAction =
+  | { type: 'like'; storyId: string; nodeId: string; enabled: boolean }
+  | { type: 'publish' }
+
 export interface SavedState {
   customNodes: StoryNode[]
   likedNodeIds: string[]

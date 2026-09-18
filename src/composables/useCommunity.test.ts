@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useCommunity, type Dependencies } from './useCommunity'
 import { ApiError } from '../communityApi'
+import type { AuthSignalReason } from '../authSignals'
+import type { SavedDraft } from '../draftStorage'
 import { createQueuedPublication, type Outbox } from '../domain/outbox'
 import type { StoryDataSource } from '../domain/dataSource'
-import type { CreatorProfile, StoryMeta, StoryNode } from '../types'
+import type { CreatorProfile, PendingAction, StoryMeta, StoryNode } from '../types'
 
 const account: CreatorProfile = {
   id: 'reader', handle: 'reader', displayName: 'Reader', bio: '', joinedAt: '',
@@ -28,7 +30,7 @@ function queuedRoute(accountId: string, key: string) {
 
 function setup(
   loggedIn = false,
-  options: { queued?: Outbox; health?: () => Promise<boolean> } = {},
+  options: { queued?: Outbox; health?: () => Promise<boolean>; draft?: SavedDraft | null; pending?: PendingAction | null } = {},
 ) {
   const all = new Map([root, child, published].map(node => [node.id, node]))
   const source = {
@@ -52,11 +54,34 @@ function setup(
     load: vi.fn(() => persisted),
     save: vi.fn((next: Outbox) => { persisted = next }),
   }
+  // The browser's storage, as this composable sees it: a value that outlives one instance, which
+  // is what makes a reload testable at all.
+  let storedDraft: SavedDraft | null = options.draft ?? null
+  const drafts = {
+    load: vi.fn(() => storedDraft),
+    save: vi.fn((next: SavedDraft) => { storedDraft = next }),
+    clear: vi.fn(() => { storedDraft = null }),
+  }
+  const pending = { load: vi.fn(() => options.pending ?? null), save: vi.fn() }
+  // Every tab listening on this account, and the way a test becomes one of them.
+  const signalHandlers: ((reason: AuthSignalReason) => void)[] = []
+  const authSignals = {
+    announce: vi.fn(),
+    subscribe: vi.fn((handler: (reason: AuthSignalReason) => void) => {
+      signalHandlers.push(handler)
+      return () => { signalHandlers.splice(signalHandlers.indexOf(handler), 1) }
+    }),
+  }
   const app = useCommunity({
     source, auth, health: options.health ?? (async () => true), newKey: () => `key-${++key}`,
-    outbox: outboxStore, now: fixedNow,
+    outbox: outboxStore, drafts, pending, authSignals, now: fixedNow,
   })
-  return { app, source, auth, persisted: () => persisted }
+  return {
+    app, source, auth, drafts, pending, authSignals,
+    persisted: () => persisted,
+    savedDraft: () => storedDraft,
+    signal: (reason: AuthSignalReason) => signalHandlers.forEach(handler => handler(reason)),
+  }
 }
 
 async function reading(loggedIn = false, options: { queued?: Outbox } = {}) {
@@ -70,6 +95,115 @@ async function reading(loggedIn = false, options: { queued?: Outbox } = {}) {
 function fillDraft(app: ReturnType<typeof useCommunity>) {
   Object.assign(app.draft, { title: 'New route', choiceLabel: 'Continue', body: 'A new ending', ending: true })
 }
+
+describe('recovering from an interruption', () => {
+  it('brings back the draft and the request after a reload', async () => {
+    const first = await reading()
+    first.app.openComposer()
+    fillDraft(first.app)
+    await first.app.publishBranch()
+    expect(first.savedDraft()).toMatchObject({ storyId: 'world', nodeId: 'child', body: 'A new ending' })
+
+    // The reload: a second composable over the same browser storage, opening the same URL.
+    const second = setup(false, { draft: first.savedDraft(), pending: { type: 'publish' } })
+    await second.app.bootstrap('?story=world&node=child')
+
+    expect(second.app.composerOpen.value).toBe(true)
+    expect(second.app.draft.body).toBe('A new ending')
+    expect(second.app.pendingAction.value).toEqual({ type: 'publish' })
+    // The reload does not redo it: publishing is something the reader asks for again, or confirms.
+    expect(second.source.publish).not.toHaveBeenCalled()
+  })
+
+  it('leaves a draft alone when the reload lands on a different node', async () => {
+    const first = await reading()
+    first.app.openComposer()
+    fillDraft(first.app)
+
+    const second = setup(false, { draft: first.savedDraft() })
+    await second.app.bootstrap('?story=world&node=root')
+
+    expect(second.app.composerOpen.value).toBe(false)
+    expect(second.app.draft.body).toBe('')
+  })
+
+  it('resumes once when another tab announces and this window is focused as well', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue({
+      ...account, email: 'reader@example.com', emailVerified: false,
+      accountState: 'verification-pending',
+      capabilities: { can_like: true, can_publish_route: false, can_derive_story: false, can_create_original_story: false },
+    })
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+    await test.app.submitAuth()
+    test.auth.me.mockResolvedValue(account)
+
+    // Two triggers in the same breath, which is what a real confirmation produces: the other tab
+    // broadcasts, and this window is focused by the reader coming back to it.
+    test.signal('signal')
+    test.signal('focus')
+    await vi.waitFor(() => expect(test.source.publish).toHaveBeenCalledTimes(1))
+
+    // And a third arrival later must still not publish the same route twice.
+    test.signal('signal')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+    expect(test.authSignals.announce).not.toHaveBeenCalled()
+  })
+
+  it('does not ask the server on focus alone when nothing is waiting to be learned', async () => {
+    const test = await reading(true)
+    const asked = test.auth.me.mock.calls.length
+
+    test.signal('focus')
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(test.auth.me.mock.calls.length).toBe(asked)
+  })
+
+  it('asks again on focus while the account is waiting for a link', async () => {
+    const test = await reading()
+    test.auth.register.mockResolvedValue({
+      ...account, email: 'reader@example.com', emailVerified: false,
+      accountState: 'verification-pending',
+      capabilities: { can_like: true, can_publish_route: false, can_derive_story: false, can_create_original_story: false },
+    })
+    test.app.requestLogin()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+    await test.app.submitAuth()
+    const asked = test.auth.me.mock.calls.length
+    test.auth.me.mockResolvedValue(account)
+
+    test.signal('focus')
+    await vi.waitFor(() => expect(test.auth.me.mock.calls.length).toBe(asked + 1))
+
+    expect(test.app.accountState.value).toBe('active')
+  })
+
+  it('tells the other tabs when this one confirms an address', async () => {
+    const test = await reading(true)
+
+    await test.app.verifyEmailToken('a-token')
+
+    expect(test.authSignals.announce).toHaveBeenCalledTimes(1)
+  })
+
+  it('forgets the draft once it has been published', async () => {
+    const test = await reading(true)
+    test.app.openComposer()
+    fillDraft(test.app)
+
+    await test.app.publishBranch()
+
+    expect(test.drafts.clear).toHaveBeenCalled()
+    expect(test.savedDraft()).toBeNull()
+  })
+})
 
 describe('community reader and auth continuation', () => {
   it('navigates forward/back using current-node and direct-choice reads only', async () => {

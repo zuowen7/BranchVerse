@@ -1,6 +1,17 @@
 # BranchVerse v0.10 账号体系重构规划
 
-> Status: planned（Slice 2「登录 identifier」已实现，回归测试见 `server/tests/test_login_identifier.py`；其余 slice 未开始）
+> Status: planned（§18 的 Slice 1／2／4／5 已实现，见下方进度；Slice 3／6／7 未开始）
+>
+> 实现进度（对照 §18）：
+>
+> - ✅ **Slice 1 — account state / capabilities**：`server/app/services/capabilities.py` 是唯一策略来源，发布端点与 `can_publish_route` 调用同一断言；`server/tests/test_capabilities.py`。
+> - ✅ **Slice 2 — 登录 identifier**：`server/tests/test_login_identifier.py`。`handle` 字段保留为过渡别名，删除动作记在 Slice 7。
+> - ✅ **Slice 4 — 注册两阶段 UI**：`AuthView` 取代 `authMode`；注册后停在「检查你的邮箱」，pendingAction 按 capability 消费（`useCommunity.tryResumePendingAction`）。
+>   - 附带改动：访客现在可以先写草稿，发布时才要求账号。不放开这一条，§2.2 与 §22 的验收路径走不通（服务端仍然拒绝未登录发布）。
+> - ✅ **Slice 5 — 跨标签同步与持久化**：`src/authSignals.ts`（BroadcastChannel＋storage event＋focus）、`src/draftStorage.ts`、`src/pendingActionStorage.ts`，两者都用 sessionStorage；恢复恰好一次由「同步消费 pendingAction」保证。
+> - ⬜ **Slice 3 — 抽出 useAuth**：尚未拆，auth 行为仍在 `useCommunity` 内。
+> - ⬜ **Slice 6 — 忘记密码 / 重置**：未开始。
+> - ⬜ **Slice 7 — 清理、文档、Railway 回归**：未开始。
 >
 > Scope: 账号注册、邮箱验证、登录、找回密码、跨标签页状态同步、待执行动作恢复。
 >
