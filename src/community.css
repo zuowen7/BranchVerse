@@ -1,21 +1,9 @@
 /* Direction A - paper narrative. See docs/interface-direction-v0.7.md.
-   Tokens and structure follow design/interface-studies-01/paper.css: a warm ground, one
-   red accent, hairline rules instead of cards, and serif type for anything the reader
-   actually reads. Every selector stays under .community-page so loading this file in the
-   local product changes nothing there. */
+   Tokens live at :root in style.css because both apps share them; this file adds only what
+   is specific to the community app. Every selector stays under .community-page so loading
+   it in the local product changes nothing there. */
 
 .community-page {
-  --paper: #f5f2e9;
-  --paper-deep: #eeede2;
-  --ink: #282d28;
-  --ink-soft: #3e443a;
-  --muted: #7b7d70;
-  --faint: #8e927f;
-  --line: #d8d7ca;
-  --red: #a34935;
-  --serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
-  --sans: "Microsoft YaHei", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
-  --rule: 1px solid var(--line);
   --shell: min(1280px, calc(100% - 112px));
 
   min-height: 100vh;

@@ -40,18 +40,29 @@ rule-not-card structure.
 
 ## Order of work
 
-Reader first, because that is the surface A was chosen for:
+Reader first, because that is the surface A was chosen for. Both apps are migrated:
 
-1. the reading column, choices and lineage in `CommunityApp.vue`;
-2. the catalog and account surfaces, restyled to the same tokens;
-3. the composer, restyled last — authoring is secondary by principle.
+1. the community reader, then the community catalog, account and composer;
+2. the local product's three stylesheets, which carry all of its styling - `App.vue` has no
+   `<style>` block of its own.
 
-`App.vue` (the local single-player product) keeps working throughout; it is migrated after
-the community reader, not before.
+## Settled while building it
+
+- **Tokens are shared, rules are not.** Both apps read the palette, the serif/sans stack and
+  the rule colour from `:root` in `src/style.css`. Each keeps its own rules, and the
+  community selectors stay under `.community-page`, so loading its file in the local product
+  changes nothing there.
+- **The margin rail carries route depth.** The study's rail held a chapter number and the
+  story title. A community route has depth rather than chapters, so the rail shows the depth
+  and the story name.
 
 ## Open questions this does not settle
 
-- Whether the local and community apps should share one stylesheet or keep separate ones.
-- Whether the margin rail's chapter number and vertical label survive on the community
-  reader, where a route has a depth rather than a chapter.
 - What the route index shows when ranking changes, since the study's aside is static.
+- **The three CSS-drawn illustrations are an interpretation, not the study's drawing.** The
+  train cover, the lunar cover and the reading scene were layered night gradients; they are
+  now faint ink on paper - rain rules, an outlined moon, a hairline skyline. The motifs
+  survive but nobody has drawn them properly, and this is the part that most deserves the
+  designer's eye.
+- `community.css` and the local stylesheets both hide the account chrome while reading. That
+  was a judgement call made from a screenshot, not from the study.

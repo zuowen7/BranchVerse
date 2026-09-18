@@ -5,9 +5,6 @@ import RouteChoices from './components/RouteChoices.vue'
 import { useCommunity } from './composables/useCommunity'
 
 const RETRY_TICK_MS = 30_000
-/* Direction A ground. style.css paints :root dark for the local product, so the community
-   page owns the document background while it is mounted. */
-const PAPER_GROUND = '#f5f2e9'
 
 const {
   user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
@@ -19,7 +16,6 @@ const {
 } = useCommunity()
 
 let tick: number | undefined
-let previousThemeColor: string | null = null
 
 /* The study's margin rail carried a chapter number and the story title. A community route
    has depth rather than chapters, so the rail carries that instead. */
@@ -37,12 +33,6 @@ async function onConnectivity() {
 }
 
 onMounted(() => {
-  const meta = document.querySelector('meta[name="theme-color"]')
-  previousThemeColor = meta?.getAttribute('content') ?? null
-  document.documentElement.style.background = PAPER_GROUND
-  document.body.style.background = PAPER_GROUND
-  meta?.setAttribute('content', PAPER_GROUND)
-
   void bootstrap(window.location.search)
   window.addEventListener('online', onConnectivity)
   window.addEventListener('offline', onConnectivity)
@@ -50,11 +40,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  document.documentElement.style.background = ''
-  document.body.style.background = ''
-  const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta && previousThemeColor !== null) meta.setAttribute('content', previousThemeColor)
-
   window.removeEventListener('online', onConnectivity)
   window.removeEventListener('offline', onConnectivity)
   if (tick !== undefined) window.clearInterval(tick)
