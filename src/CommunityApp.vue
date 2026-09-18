@@ -1,17 +1,41 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
 import ComposerFields from './components/ComposerFields.vue'
 import RouteChoices from './components/RouteChoices.vue'
 import { useCommunity } from './composables/useCommunity'
 
+const RETRY_TICK_MS = 30_000
+
 const {
   user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
   message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
-  draft, path, bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
+  draft, path, queued, heldBack, flushing,
+  bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
   requestLogin, cancelLogin, submitAuth, logout,
+  flushOutbox, refreshConnectivity, retryQueued, discardQueued,
 } = useCommunity()
 
-onMounted(() => { void bootstrap(window.location.search) })
+let tick: number | undefined
+
+async function onConnectivity() {
+  await refreshConnectivity()
+  // bootstrap() returns early while the API is unreachable, so a recovered connection also
+  // needs the catalog it never managed to load.
+  if (online.value && !stories.value.length) await bootstrap(window.location.search)
+}
+
+onMounted(() => {
+  void bootstrap(window.location.search)
+  window.addEventListener('online', onConnectivity)
+  window.addEventListener('offline', onConnectivity)
+  tick = window.setInterval(() => void flushOutbox(), RETRY_TICK_MS)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('online', onConnectivity)
+  window.removeEventListener('offline', onConnectivity)
+  if (tick !== undefined) window.clearInterval(tick)
+})
 </script>
 
 <template>
@@ -39,6 +63,27 @@ onMounted(() => { void bootstrap(window.location.search) })
           <p v-else>登录后即可发布路线和点赞。</p>
           <button v-if="user" type="button" @click="logout">退出登录</button>
           <button v-else type="button" @click="requestLogin()">登录或注册</button>
+        </section>
+
+        <section v-if="queued.length || heldBack.length" class="community-panel outbox-panel">
+          <div>
+            <small>PENDING PUBLICATIONS</small>
+            <h2>{{ queued.length ? `${queued.length} 条待发布` : '没有待发布的路线' }}</h2>
+          </div>
+          <p v-if="queued.length">每条都保留原来的幂等键，重试或刷新页面都不会产生重复路线。</p>
+          <ul>
+            <li v-for="entry in queued" :key="entry.idempotencyKey">
+              <b>{{ entry.title }}</b>
+              <span v-if="entry.status === 'blocked'" class="outbox-error">服务端已拒绝：{{ entry.lastError }}</span>
+              <span v-else-if="entry.lastError">失败 {{ entry.attempts }} 次：{{ entry.lastError }}</span>
+              <span v-else>等待网络恢复…</span>
+              <button type="button" :disabled="flushing" @click="retryQueued(entry.idempotencyKey)">立即重试</button>
+              <button type="button" @click="discardQueued(entry.idempotencyKey)">丢弃</button>
+            </li>
+          </ul>
+          <p v-if="heldBack.length" class="outbox-note">
+            另有 {{ heldBack.length }} 条待发布属于其他账号，登录对应账号后才会发送。
+          </p>
         </section>
 
         <section v-if="!activeStory" class="story-browser">
@@ -131,4 +176,9 @@ onMounted(() => { void bootstrap(window.location.search) })
 .choice-list, .composer-fields { padding: 0; margin: 0; border: 0; min-width: 0; }
 .community-composer [role="alert"] { color: #ffb2a5; }
 button:disabled { opacity: .55; cursor: wait; }
+.outbox-panel ul { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.outbox-panel li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.outbox-panel li b { flex: 1 1 12ch; }
+.outbox-error { color: #ffb2a5; }
+.outbox-note { opacity: .75; }
 </style>

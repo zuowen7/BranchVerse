@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { useCommunity } from './useCommunity'
 import { ApiError } from '../communityApi'
+import { createQueuedPublication, type Outbox } from '../domain/outbox'
 import type { StoryDataSource } from '../domain/dataSource'
 import type { CreatorProfile, StoryMeta, StoryNode } from '../types'
 
@@ -9,8 +10,19 @@ const story: StoryMeta = { id: 'world', rootId: 'root', title: 'World', subtitle
 const root: StoryNode = { id: 'root', storyId: 'world', parentId: null, title: 'Root', choiceLabel: '', body: 'Body', author: 'Owner', kind: 'canon', likes: 2, createdAt: '', viewerHasLiked: false }
 const child: StoryNode = { ...root, id: 'child', parentId: 'root', title: 'Child' }
 const published: StoryNode = { ...child, id: 'published', parentId: 'child', title: 'New route', kind: 'community' }
+const fixedNow = () => new Date('2026-09-18T00:00:00.000Z')
 
-function setup(loggedIn = false) {
+function queuedRoute(accountId: string, key: string) {
+  return createQueuedPublication({
+    accountId, idempotencyKey: key, createdAt: '2026-09-18T00:00:00.000Z',
+    route: { storyId: 'world', parentId: 'child', title: 'Queued route', choiceLabel: 'Board', body: 'Written offline', ending: false },
+  })
+}
+
+function setup(
+  loggedIn = false,
+  options: { queued?: Outbox; health?: () => Promise<boolean> } = {},
+) {
   const all = new Map([root, child, published].map(node => [node.id, node]))
   const source = {
     listStories: vi.fn(async () => [story]), getStory: vi.fn(async () => story),
@@ -26,12 +38,20 @@ function setup(loggedIn = false) {
     login: vi.fn(async () => account), register: vi.fn(async () => account), logout: vi.fn(async () => undefined),
   }
   let key = 0
-  const app = useCommunity({ source, auth, health: async () => true, newKey: () => `key-${++key}` })
-  return { app, source, auth }
+  let persisted: Outbox = options.queued ?? []
+  const outboxStore = {
+    load: vi.fn(() => persisted),
+    save: vi.fn((next: Outbox) => { persisted = next }),
+  }
+  const app = useCommunity({
+    source, auth, health: options.health ?? (async () => true), newKey: () => `key-${++key}`,
+    outbox: outboxStore, now: fixedNow,
+  })
+  return { app, source, auth, persisted: () => persisted }
 }
 
-async function reading(loggedIn = false) {
-  const test = setup(loggedIn)
+async function reading(loggedIn = false, options: { queued?: Outbox } = {}) {
+  const test = setup(loggedIn, options)
   await test.app.bootstrap()
   await test.app.openStory(story)
   await test.app.visit(child)
@@ -164,5 +184,128 @@ describe('community reader and auth continuation', () => {
     expect(source.getStory).toHaveBeenCalledWith('world')
     expect(app.currentId.value).toBe('child')
     expect(app.stories.value).toEqual([])
+  })
+})
+
+describe('publication outbox', () => {
+  it('keeps a network-failed route and publishes it on a later load under the same key', async () => {
+    const { app, source, persisted } = await reading(true)
+    app.openComposer()
+    fillDraft(app)
+    source.publish.mockRejectedValueOnce(new TypeError('Network failure'))
+    await app.publishBranch()
+
+    expect(app.queued.value).toHaveLength(1)
+    const key = app.queued.value[0].idempotencyKey
+    expect(app.message.value).toContain('待发布')
+    // The composer still holds the draft, so a manual retry stays available too.
+    expect(app.draft.body).toBe('A new ending')
+    expect(app.composerOpen.value).toBe(true)
+
+    // A reload is a fresh composable reading the persisted queue.
+    const reloaded = setup(true, { queued: persisted() })
+    await reloaded.app.bootstrap()
+    expect(reloaded.source.publish).toHaveBeenCalledTimes(1)
+    expect(reloaded.source.publish.mock.calls[0][1]).toBe(key)
+    expect(reloaded.app.queued.value).toEqual([])
+    expect(reloaded.app.message.value).toContain('已自动发布')
+  })
+
+  it('holds a route belonging to another account instead of publishing it', async () => {
+    const test = setup(true, { queued: [queuedRoute('someone-else', 'theirs')] })
+    await test.app.bootstrap()
+    expect(test.source.publish).not.toHaveBeenCalled()
+    expect(test.app.queued.value).toHaveLength(1)
+    expect(test.app.heldBack.value).toHaveLength(1)
+  })
+
+  it('holds everything while signed out, then publishes once the session exists', async () => {
+    const guest = setup(false, { queued: [queuedRoute('reader', 'mine')] })
+    await guest.app.bootstrap()
+    expect(guest.source.publish).not.toHaveBeenCalled()
+    expect(guest.app.heldBack.value).toHaveLength(1)
+
+    guest.app.requestLogin()
+    await guest.app.submitAuth()
+    expect(guest.source.publish).toHaveBeenCalledTimes(1)
+    expect(guest.source.publish.mock.calls[0][1]).toBe('mine')
+    expect(guest.app.queued.value).toEqual([])
+  })
+
+  it('stops at an expired session without spending an attempt', async () => {
+    const test = setup(true, { queued: [queuedRoute('reader', 'mine')] })
+    test.source.publish.mockRejectedValueOnce(new ApiError(401, 'Expired'))
+    await test.app.bootstrap()
+    expect(test.app.queued.value).toHaveLength(1)
+    expect(test.app.queued.value[0].attempts).toBe(0)
+    expect(test.app.queued.value[0].status).toBe('pending')
+  })
+
+  it('backs off after a transient failure instead of retrying on every tick', async () => {
+    const test = setup(true, { queued: [queuedRoute('reader', 'mine')] })
+    test.source.publish.mockRejectedValueOnce(new TypeError('Network failure'))
+    await test.app.bootstrap()
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+    expect(test.app.queued.value[0].attempts).toBe(1)
+
+    // The injected clock has not moved, so the backoff window is still open.
+    await test.app.flushOutbox()
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+
+    await test.app.retryQueued('mine')
+    expect(test.source.publish).toHaveBeenCalledTimes(2)
+    expect(test.app.queued.value).toEqual([])
+  })
+
+  it('blocks a route the server refuses, and stays quiet until the user discards it', async () => {
+    const test = setup(true, { queued: [queuedRoute('reader', 'mine')] })
+    test.source.publish.mockRejectedValue(new ApiError(409, 'Conflict'))
+    await test.app.bootstrap()
+    expect(test.app.queued.value[0].status).toBe('blocked')
+
+    await test.app.flushOutbox()
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+
+    test.app.discardQueued('mine')
+    expect(test.app.queued.value).toEqual([])
+    expect(test.persisted()).toEqual([])
+  })
+
+  it('replaces the queued route when the draft is edited rather than publishing both', async () => {
+    const { app, source } = await reading(true)
+    app.openComposer()
+    fillDraft(app)
+    source.publish.mockRejectedValueOnce(new TypeError('Network failure'))
+    await app.publishBranch()
+    expect(app.queued.value).toHaveLength(1)
+
+    app.draft.body = 'Revised draft'
+    source.publish.mockRejectedValueOnce(new TypeError('Network failure'))
+    await app.publishBranch()
+    expect(app.queued.value).toHaveLength(1)
+    expect(app.queued.value[0].body).toBe('Revised draft')
+  })
+
+  it('does not queue a route the server rejected outright', async () => {
+    const { app, source } = await reading(true)
+    app.openComposer()
+    fillDraft(app)
+    source.publish.mockRejectedValueOnce(new ApiError(422, '输入无效'))
+    await app.publishBranch()
+    expect(app.queued.value).toEqual([])
+    expect(app.composerError.value).toContain('输入无效')
+  })
+
+  it('clears a queued entry once the same route finally publishes', async () => {
+    const { app, source } = await reading(true)
+    app.openComposer()
+    fillDraft(app)
+    source.publish.mockRejectedValueOnce(new TypeError('Network failure'))
+    await app.publishBranch()
+    expect(app.queued.value).toHaveLength(1)
+
+    await app.publishBranch()
+    expect(app.queued.value).toEqual([])
+    expect(app.composerOpen.value).toBe(false)
   })
 })

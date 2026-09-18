@@ -38,7 +38,7 @@ Publication sends an idempotency key tied to the current payload. A failed netwo
 
 ## Storage and deployment
 
-SQLite migrations are ordered and transactional, with pre-upgrade backups and failure-on-invalid-data. Local storage uses `branchverse:mvp:v4`; v1–v3 and `branchverse.story` version 1 remain readable, with old storage retained during upgrade. There is no local/cloud synchronization in this milestone.
+SQLite migrations are ordered and transactional, with pre-upgrade backups and failure-on-invalid-data. Local storage uses `branchverse:mvp:v4`; v1–v3 and `branchverse.story` version 1 remain readable, with old storage retained during upgrade. There is no local/cloud synchronization in this milestone; publications gained a durable retry queue afterwards, in [publication-outbox-v0.7.md](publication-outbox-v0.7.md).
 
 The default frontend API path is same-origin `/api/v1`. Vite proxies `/api` and `/health` to port 8000 locally. In deployment, an HTTPS reverse proxy should expose the same paths on the frontend domain. Backend settings are process environment variables; use a stable secret and Secure cookies in production.
 
@@ -49,4 +49,4 @@ The default frontend API path is same-origin `/api/v1`. Vite proxies `/api` and 
 - CI runs `npm ci`, `npm test`, production build and the API suite.
 - Browser acceptance should use `http://localhost:5173/?mode=community` to verify same-origin HttpOnly cookies, reading, register/login, likes after reload, publishing, and logout restrictions. Use an isolated test database, not real user content.
 
-World simulation, characters/factions, revision history, AI, multimedia, complete offline sync and new personal-route authoring are intentionally deferred.
+World simulation, characters/factions, revision history, AI, multimedia, offline reading synchronization and new personal-route authoring are intentionally deferred. Queueing a publication until the network returns is no longer on that list.

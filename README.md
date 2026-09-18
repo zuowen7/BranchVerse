@@ -21,7 +21,7 @@ Most users only need to **watch / read / choose**. A smaller creator group exten
 
 ## Current status
 
-**v0.6 — unified local/community foundation**
+**v0.7 — deployable releases and durable publishing**
 
 The repository includes:
 
@@ -39,6 +39,8 @@ The repository includes:
 - shared community preview at `/?mode=community`;
 - shared reader navigation, route choices and composer controls;
 - versioned, backed-up data migrations and retry-safe publication;
+- a durable publication outbox: a route that could not be sent waits in local storage and
+  retries under its original idempotency key, across reloads and sign-ins;
 - per-client throttling on registration and login, with `Retry-After`;
 - Swagger, ReDoc and OpenAPI exposure under explicit configuration;
 - single-image deployment: Dockerfile, compose + Caddy, and a CI image smoke test;
@@ -122,8 +124,9 @@ src/
   adapters/             # local storage and API domain adapters
   composables/          # shared navigation and community session workflow
   components/           # shared choice list and composer fields
-  domain/               # route rules and data-source contract
+  domain/               # route rules, outbox rules and the data-source contract
   data/
+  outboxStorage.ts      # durable queue of community routes not yet accepted by the server
   platform.ts
   storage.ts
   storyTools.ts
@@ -178,7 +181,8 @@ We studied interaction and architecture patterns in ink/Inky, Twine, Monologue, 
 
 The next milestone is to harden community sync:
 
-- full offline synchronization/outbox (publication retries are already idempotent);
+- offline reading synchronization, so a story can be read without the server (publication
+  queueing already survives a reload: see [docs/publication-outbox-v0.7.md](docs/publication-outbox-v0.7.md));
 - creator pages and follows;
 - moderation/content permissions;
 - versioned edits instead of mutable branch text;

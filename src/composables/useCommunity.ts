@@ -2,6 +2,11 @@ import { reactive, ref } from 'vue'
 import { apiStorySource, communityAuth } from '../adapters/apiStorySource'
 import { ApiError, checkCommunityApi } from '../communityApi'
 import type { PublishRoute, StoryDataSource, StoryLineage } from '../domain/dataSource'
+import {
+  classifyFailure, createQueuedPublication, heldForOtherAccounts, queuePublication,
+  readyFor, recordAttempt, removePublication, revivePublication, type Outbox,
+} from '../domain/outbox'
+import { loadOutbox, saveOutbox } from '../outboxStorage'
 import type { CreatorProfile, RankingMode, StoryMeta, StoryNode } from '../types'
 import { useReader } from './useReader'
 
@@ -15,12 +20,15 @@ interface Dependencies {
   auth: typeof communityAuth
   health: () => Promise<boolean>
   newKey: () => string
+  outbox: { load: () => Outbox; save: (outbox: Outbox) => void }
+  now: () => Date
 }
 
 export function useCommunity(dependencies: Partial<Dependencies> = {}) {
-  const { source, auth, health, newKey } = {
+  const { source, auth, health, newKey, outbox: outboxStore, now } = {
     source: apiStorySource, auth: communityAuth, health: checkCommunityApi,
-    newKey: () => crypto.randomUUID(), ...dependencies,
+    newKey: () => crypto.randomUUID(), outbox: { load: loadOutbox, save: saveOutbox },
+    now: () => new Date(), ...dependencies,
   }
   const reader = useReader()
   const user = ref<CreatorProfile | null>(null)
@@ -46,11 +54,86 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const composerContext = ref<{ storyId: string; node: StoryNode } | null>(null)
   const draft = reactive({ title: '', choiceLabel: '', body: '', ending: false })
   const pendingAction = ref<PendingAction | null>(null)
+  const queued = ref<Outbox>(outboxStore.load())
+  const heldBack = ref<Outbox>([])
+  const flushing = ref(false)
   const sessionId = newKey()
   let generation = 0
   let publishAttempt: { signature: string; key: string } | null = null
 
   const errorText = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。'
+  const failureKind = (error: unknown) => classifyFailure(error instanceof ApiError ? error.status : null)
+
+  function persistQueued(next: Outbox) {
+    queued.value = next
+    heldBack.value = heldForOtherAccounts(next, user.value?.id ?? null)
+    outboxStore.save(next)
+  }
+
+  function refreshHeldBack() {
+    heldBack.value = heldForOtherAccounts(queued.value, user.value?.id ?? null)
+  }
+
+  function enqueueRoute(route: PublishRoute, key: string) {
+    if (!user.value) return
+    persistQueued(queuePublication(queued.value, createQueuedPublication({
+      accountId: user.value.id, idempotencyKey: key, route, createdAt: now().toISOString(),
+    })))
+  }
+
+  function dropQueued(key: string) {
+    if (!queued.value.some(entry => entry.idempotencyKey === key)) return
+    persistQueued(removePublication(queued.value, key))
+  }
+
+  /**
+   * Send what the signed-in account still owes the server, oldest first.
+   *
+   * Stops on an expired session instead of burning attempts, and on a transient failure
+   * instead of hammering a network that is already down; the backoff in the queue decides
+   * when the next tick is allowed to try again.
+   */
+  async function flushOutbox() {
+    if (flushing.value || !user.value) return
+    const due = readyFor(queued.value, user.value.id, now().getTime())
+    if (!due.length) return
+    flushing.value = true
+    try {
+      for (const entry of due) {
+        const route: PublishRoute = {
+          storyId: entry.storyId, parentId: entry.parentId, title: entry.title,
+          choiceLabel: entry.choiceLabel, body: entry.body, ending: entry.ending,
+        }
+        try {
+          const created = await source.publish(route, entry.idempotencyKey)
+          dropQueued(entry.idempotencyKey)
+          message.value = `已自动发布共享路线：${created.title}`
+        } catch (error) {
+          const kind = failureKind(error)
+          if (kind === 'auth') return
+          persistQueued(recordAttempt(queued.value, entry.idempotencyKey, {
+            at: now().toISOString(), error: errorText(error), blocked: kind === 'permanent',
+          }))
+          if (kind === 'transient') return
+        }
+      }
+    } finally { flushing.value = false }
+  }
+
+  async function refreshConnectivity() {
+    try { online.value = await health() } catch { online.value = false }
+    if (online.value) await flushOutbox()
+  }
+
+  async function retryQueued(key: string) {
+    persistQueued(revivePublication(queued.value, key))
+    await flushOutbox()
+  }
+
+  function discardQueued(key: string) {
+    dropQueued(key)
+    message.value = '已丢弃这条待发布路线。'
+  }
 
   function clearViewer() {
     if (current.value) current.value = { ...current.value, viewerHasLiked: false }
@@ -208,7 +291,11 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     if (!user.value) { requestLogin({ type: 'publish' }); return }
     const input: PublishRoute = { ...draft, storyId: composerContext.value.storyId, parentId: composerContext.value.node.id }
     const signature = JSON.stringify(input)
-    if (publishAttempt?.signature !== signature) publishAttempt = { signature, key: newKey() }
+    if (publishAttempt?.signature !== signature) {
+      // Editing starts a new attempt, which supersedes whatever this composer queued before.
+      if (publishAttempt) dropQueued(publishAttempt.key)
+      publishAttempt = { signature, key: newKey() }
+    }
     publishing.value = true
     composerError.value = ''
     let created: StoryNode
@@ -217,9 +304,16 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     } catch (error) {
       composerError.value = errorText(error)
       failed(error, { type: 'publish' })
+      if (failureKind(error) === 'transient') {
+        // The draft only exists in memory; the queue is what survives a reload. Same key,
+        // so a later flush and a manual retry cannot both create the route.
+        enqueueRoute(input, publishAttempt.key)
+        message.value = '网络不可用，这条路线已存入待发布，恢复后会自动重试。'
+      }
       return
     } finally { publishing.value = false }
     // A refresh failure after a confirmed publication must not send another publication.
+    dropQueued(publishAttempt.key)
     composerOpen.value = false
     composerContext.value = null
     publishAttempt = null
@@ -242,6 +336,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     authOpen.value = false
     authDraft.password = ''
     message.value = `已登录：@${user.value.handle}`
+    refreshHeldBack()
     const action = pendingAction.value
     pendingAction.value = null
     try { await refreshCurrent() }
@@ -251,7 +346,10 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     }
     if (action?.type === 'like') await performLike(action)
     if (action?.type === 'compose') openComposer(action)
+    // A pending publish is retried by the composer itself; flushing here would race it with
+    // the same key, which the server would answer with the node it already created.
     if (action?.type === 'publish') await publishBranch()
+    else await flushOutbox()
   }
 
   async function logout() {
@@ -260,6 +358,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       user.value = null
       pendingAction.value = null
       clearViewer()
+      refreshHeldBack()
       message.value = '已退出登录。'
       try { await refreshCurrent() } catch { closeStory() }
     } catch (error) { failed(error) }
@@ -272,6 +371,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       if (!online.value) { message.value = '社区服务未启动，请先启动后端，再刷新页面。'; return }
       try { user.value = await auth.me() }
       catch (error) { if (!(error instanceof ApiError && error.status === 401)) throw error }
+      refreshHeldBack()
       stories.value = await source.listStories()
       message.value = user.value ? `已登录：@${user.value.handle}` : '正在以访客身份浏览共享社区'
       const params = new URLSearchParams(search)
@@ -280,6 +380,8 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
         const story = await source.getStory(storyId)
         await openStory(story, params.get('node') || story.rootId)
       }
+      // A reload is exactly when a queued route needs another chance.
+      await flushOutbox()
     } catch (error) { failed(error) }
     finally { busy.value = false }
   }
@@ -288,7 +390,9 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
     message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
     draft, pendingAction, currentId: reader.currentId, path: reader.path,
+    queued, heldBack, flushing,
     bootstrap, openStory, closeStory, visit, back, changeRanking, toggleLike, openComposer, publishBranch,
     requestLogin, cancelLogin, submitAuth, logout,
+    flushOutbox, refreshConnectivity, retryQueued, discardQueued,
   }
 }
