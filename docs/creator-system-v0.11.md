@@ -1132,7 +1132,7 @@ AND derivation_policy = open
 capabilities 刷新后：
 
 ~~~text
-can_create_story = true
+can_create_original_story = true
 ~~~
 
 导航自动出现“创作中心”。
@@ -1673,7 +1673,7 @@ CreatorRepository 很小时继续放 repository.py。
 前端：
 
 ~~~text
-can_create_story == false
+can_create_original_story == false
 → 不显示“创建新故事”
 ~~~
 
