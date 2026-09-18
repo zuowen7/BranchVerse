@@ -1,3 +1,5 @@
+> **Historical architecture snapshot.** Current architecture is `docs/architecture.md`; long-term extension rules are `docs/architecture-evolution.md`.
+
 # v0.6: one narrative foundation
 
 ## Boundaries
