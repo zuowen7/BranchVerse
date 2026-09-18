@@ -1,3 +1,5 @@
+> **Historical document.** This records the v0.4 backend milestone. Current backend truth is `docs/architecture.md` plus tests.
+
 # v0.4 — real community backend
 
 v0.3 modeled multi-story content, local creator identity, branch provenance and ranking signals in the browser. v0.4 moves the shared state that must be authoritative onto a server while keeping the original local-first demo intact.
