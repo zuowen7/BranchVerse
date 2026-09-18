@@ -216,21 +216,36 @@ storage on another machine.
 
 ## Before a public launch
 
-v0.6 is a community preview, not a production identity platform. Decide explicitly on:
+This is a community preview, not a production identity platform. Decide explicitly on:
 
-- **Open registration.** Anyone can create an account and publish. There is no email
-  verification, password recovery, moderation or role system yet.
-- **Publishing is throttled per account, not per address.** Route and story creation share one
-  budget (default 20 per 5 minutes), keyed by account id, so neither endpoint can be used to
-  dodge the other and a shared NAT is not punished. What this does *not* stop: someone
-  registering many accounts to multiply their budget, which is bounded only by the registration
-  throttle and whatever the edge provider does.
+- **Registration is open, and publishing waits for a confirmed address.** With
+  `BRANCHVERSE_COOKIE_SECURE=1` the publishing gate is on by default, so the deployment needs a
+  working mail credential (`BRANCHVERSE_RESEND_API_KEY`) and a sending domain with SPF and DKIM
+  records — without those, mail lands in spam, nobody can confirm, and nobody can publish, while
+  every log line still says the registration succeeded. Startup is refused when verification is on
+  and no credential is present, because that failure is otherwise silent. Setting
+  `BRANCHVERSE_REQUIRE_VERIFIED_EMAIL=0` is the explicit way to launch without mail.
+  Still missing: password recovery, changing an address, moderation and roles.
+- **The bot check is opt-in and its two halves must agree.** `BRANCHVERSE_BOT_CHECK` selects
+  `off`, `turnstile` or `geetest`; the frontend widget appears only when `VITE_GEETEST_CAPTCHA_ID`
+  is set at build time. A widget with the backend at `off` asks the visitor for a puzzle that
+  decides nothing, and `off` with a widget configured means registration is unguarded. GeeTest is
+  the default recommendation rather than Turnstile because Cloudflare's challenge pages fail for
+  mainland China traffic, which is where a large share of this product's readers will be
+  ([reasoning](proposals/email-verification.md#provider-choice-geetest-not-turnstile)).
+- **Publishing is throttled per account, not per address.** Route creation and story creation
+  share one budget (default 20 per 5 minutes), keyed by account id, so neither endpoint
+  can be used to dodge the other and a shared NAT is not punished. What this does *not* stop:
+  someone registering many accounts to multiply their budget, which is bounded only by the
+  registration throttle, the bot check and whatever the edge provider does.
 - **Backups are scheduled but local.** The service copies the database every 6 hours and
   keeps the newest 8, using SQLite's online backup API so a live write cannot tear the copy.
   A restore is proven in `server/tests/test_backups.py`. What is *not* solved: the copies sit
   on the same volume, so they survive a bad write or corruption and not the loss of the disk.
   Off-site copies are still an open decision.
-- **Monitoring.** Alert on `/health` and on volume free space.
+- **Monitoring.** Alert on `/health` and on volume free space. During a mail outage every other
+  signal stays green — registrations succeed and the API is healthy — so alert on send failures
+  too, or the first symptom is readers who cannot publish.
 
 The image already runs as a non-root user, throttles the account endpoints, hides the API
 documentation, and refuses to start on an unsafe configuration — enforced rather than left

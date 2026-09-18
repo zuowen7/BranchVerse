@@ -17,7 +17,9 @@ Two changes that a public deployment needs before it can be considered responsib
 
 - Distributed or cross-process limiting. The deployment runs a single uvicorn process
   (see `docs/deployment.md`); a shared counter would require Redis and is premature.
-- Account lockout, CAPTCHA, email verification, moderation. Out of scope here.
+- Account lockout, moderation. Out of scope here. (Email verification and a bot check have
+  since been added, in `docs/proposals/email-verification.md`; both are separate layers with
+  their own tests, and neither replaces the throttle on this page.)
 - Per-account throttling. This change throttles per client, not per handle.
 
 ## 3. Threat model
@@ -28,6 +30,8 @@ Two changes that a public deployment needs before it can be considered responsib
 | Credential stuffing across many accounts | Partly | One IP exhausts its budget regardless of which handle it probes. Distributed sources are not covered (non-goal). |
 | Argon2 CPU exhaustion (unauthenticated DoS) | Yes | The check runs **before** `AuthService.login`, so a throttled request never reaches password verification. |
 | Account enumeration by timing or error shape | Yes | Register and login are throttled under the same policy; responses stay `401 invalid handle or password` either way. |
+| Account enumeration through the verification resend | Yes | `POST /api/v1/auth/request-verify-token` answers `202` whether the address is unknown, already confirmed, or waiting, so the answer carries no information. |
+| Using the resend endpoint as a mail bomb | Yes | It spends the same auth throttle under its own action name, so it cannot be used to reset the login budget either. |
 | Mass account creation (spam) | Yes | Register is throttled under the same policy. |
 | API surface discovery from public docs | Yes | Swagger/ReDoc/OpenAPI become opt-in. |
 | Client IP spoofing to evade the throttle | Yes | `X-Forwarded-For` is ignored unless `BRANCHVERSE_TRUST_PROXY=1`, and even then only the right-most hop is read. |

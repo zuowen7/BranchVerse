@@ -1,6 +1,23 @@
 # Proposal: email registration and verification
 
-Status: designed, not implemented. Slices listed at the end.
+Status: **implemented** for slices 1–4 (provider seam and GeeTest, schema and mailer, endpoints
+and gate, frontend). Slice 5 (deployment records) and slice 6 (honeypot) remain open, and the
+sections below that describe them are still proposals rather than descriptions.
+
+Three things were decided differently from the first draft while building it, and each is
+recorded where it happened:
+
+- **The baseline is skipped on a database that already has its tables.** Adding an index on
+  `users(email)` to `SCHEMA` gave every existing deployment `no such column: email` at startup,
+  because migration 1 applies `SCHEMA` and `SCHEMA` moves forward with each release. Found by
+  running the upgrade against a real v0.5 file rather than by reading the code.
+- **The verification link is `/?mode=community&verify=...`, not `/verify?...`.** The frontend is a
+  single page served at `/`, so a path segment would need server rewrite rules and would 404 on
+  any static host that resolves paths before the app loads.
+- **Whether publishing waits for a confirmed address is derived from the deployment** rather than
+  being always on: on wherever `COOKIE_SECURE=1`, off locally, overridable with
+  `BRANCHVERSE_REQUIRE_VERIFIED_EMAIL`. Otherwise a fresh clone could not publish a route without
+  a mail account.
 
 ## What the reference implementations do
 
@@ -98,8 +115,11 @@ discard sign-ups.
 
 ### The verification link
 
-`{BRANCHVERSE_PUBLIC_URL}/verify?token=...` — a frontend route that reads the token and calls
-the API. The token stays out of the API's own logs and referrers.
+`{BRANCHVERSE_PUBLIC_URL}/?mode=community&verify=...` — the community page reads the token and
+calls the API. A query parameter rather than a path, because the frontend is a single page served
+at `/`: a path segment needs server rewrite rules and 404s on any static host that resolves paths
+before the app loads. The token is never part of the path, so it stays out of the API's own
+request logs and out of any referrer derived from the URL's path.
 
 ## Bot registration
 
@@ -275,13 +295,17 @@ locked out the audience it was meant to protect.
 1. **Provider seam and GeeTest.** Rename the outcome contract to something provider-neutral,
    add `geetest.py` behind it, select with `BRANCHVERSE_BOT_CHECK`, and port the boundary tests
    so both providers are held to the same table. Turnstile stays for overseas traffic.
+   **Done.**
 2. **Schema and mailer.** Migration, `Mailer` protocol, both backends, settings and validation,
-   tests. No endpoint changes, so no behaviour change: a self-contained commit.
+   tests. No endpoint changes, so no behaviour change: a self-contained commit. **Done** — and
+   the upgrade test came first, which is how the baseline bug above was found.
 3. **Endpoints and gate.** Registration takes an email and sends; resend; verify; publishing
-   and story creation require a verified address.
+   and story creation require a verified address. **Done.**
 4. **Frontend.** Email field, the GeeTest widget on the register form, verification route, and a
-   standing "verify your address" notice with a resend button.
+   standing "verify your address" notice with a resend button. **Done**, with the widget
+   initialized at page load as the vendor requires.
 5. **Deployment.** Resend settings in `.env.example`, the deploy checklist, and the SPF/DKIM
    records the sending domain needs — without those, the mail arrives in spam and the feature
-   is indistinguishable from broken.
-6. **Honeypot.** One hidden input, one comparison, after the above works.
+   is indistinguishable from broken. **Partly done**: the settings are documented and validated
+   at startup, the SPF/DKIM checklist is not written.
+6. **Honeypot.** One hidden input, one comparison, after the above works. **Open.**
