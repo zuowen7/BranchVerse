@@ -1782,7 +1782,10 @@ POST /stories
 - source content 不具备 derivation eligibility 时拒绝；
 - community source 必须 `derivation_permission=in_platform` 并满足 attribution 规则；
 - 不复制 source Story 的全部 nodes；
-- Story lineage 可从多级 Variant 追溯到 Original。
+- Story lineage 可从多级 Variant 追溯到 Original；
+- Original/Variant create 重试使用同一 Idempotency-Key 不产生重复 Story；
+- 同 key 不同 payload 拒绝；
+- Story creation/derive 受 account-scoped write limiter。
 
 ## Story lifecycle
 
