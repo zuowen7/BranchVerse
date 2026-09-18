@@ -396,7 +396,9 @@ v0.12 不需要 Elasticsearch，但“SQLite FTS5”本身不是完整中文搜�
 - **有公开可见作品的作者** handle/display_name；
 - Node title/choice_label/body。
 
-不要把所有注册账号变成可搜索用户目录。Author result 只返回 PublicAuthor，永不包含 email、verification/account state。
+不要把所有注册账号变成可搜索用户目录。Author result 只返回至少有一项当前公开可见内容的 PublicAuthor，永不包含 email、verification/account state。
+
+v0.12 还没有 public profile 页面，所以 Author result 第一版不新增 `/profile/:user`。点击作者进入 `/search?author=<handle>` 的公开内容筛选视图；以后真正做作者主页再替换 destination。
 
 结果分组：
 
