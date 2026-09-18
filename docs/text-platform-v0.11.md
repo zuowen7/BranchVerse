@@ -1,0 +1,1289 @@
+# BranchVerse v0.11 文本分支小说平台：前后端产品化规划
+
+> Status: **planned**
+>
+> Precondition: [v0.10 账号体系重构](account-flow-v0.10.md) 完成或至少完成注册两阶段、账号 capability 与 pending action 恢复。
+>
+> Goal: 把当前“community preview”收敛成一个普通用户可以直接使用的 **文本分支小说网站**，验证“阅读 → 选择 → 探索其他分支 → 从这里续写 → 发布 → 被其他人阅读”这个核心循环。
+>
+> Out of scope: AI 视频、视觉小说资产管线、影游、游戏引擎、推荐模型、PostgreSQL、Redis、微服务、复杂社交关系、完整创作者后台。
+
+---
+
+# 0. 这一阶段到底要证明什么
+
+BranchVerse 的长期路线可以是：
+
+~~~text
+文本分支小说
+    ↓
+互动视觉故事
+    ↓
+AI 互动故事 / 视频
+    ↓
+影游 / 互动游戏
+    ↓
+叙事模型与多模态生成
+~~~
+
+但 v0.11 只回答一个问题：
+
+> **文本故事本身的“分支 + 社区续写”机制，用户到底会不会主动玩、主动探索、主动创作？**
+
+因此当前前后端都要围绕同一个核心闭环设计：
+
+~~~text
+发现故事
+    ↓
+开始阅读
+    ↓
+到达选择点
+    ↓
+选择已有路线
+    ↓
+继续阅读
+    ↓
+回到分支点探索其他路线
+    ↓
+产生“我想让它这样发展”的想法
+    ↓
+从这里续写
+    ↓
+登录 / 注册 / 验证
+    ↓
+发布
+    ↓
+其他人读到这条路线
+~~~
+
+如果这个闭环不能自然发生，后面的图片、语音、视频和自研模型都没有必要提前做。
+
+---
+
+# 1. 当前代码：哪些保留，哪些停止扩张
+
+## 1.1 保留，不重写
+
+以下已经足够支撑文本平台，继续沿用：
+
+### 前端
+
+- Vue 3 + TypeScript + Vite；
+- domain/ 的 narrative / ranking / outbox 纯规则；
+- StoryDataSource adapter 边界；
+- useReader；
+- useComposer；
+- publication outbox；
+- localStorage 安全写入 guard；
+- 现有 route ranking；
+- 现有 typed API boundary。
+
+### 后端
+
+- FastAPI 单体服务；
+- SQLite；
+- 单实例 Railway 部署；
+- routers / services / repository 分层；
+- provenance 模型；
+- Idempotency-Key 发布；
+- visibility；
+- likes / plays / completions；
+- migration + backup；
+- auth / rate limit / bot check；
+- Docker / CI / audit。
+
+### 数据模型
+
+继续使用：
+
+~~~text
+Story
+Node
+parent_id
+branched_from_node_id
+branch_root_node_id
+branch_depth
+kind = canon | community | personal
+~~~
+
+这套结构未来升级到视觉故事时仍然可用，不需要为了当前 UI 重建数据库。
+
+---
+
+## 1.2 暂停继续扩张
+
+v0.11 不做：
+
+- PostgreSQL；
+- Redis；
+- WebSocket；
+- 多 worker；
+- 微服务；
+- 实时协作；
+- 评论区；
+- 私信；
+- follow；
+- 推荐算法；
+- 复杂创作者等级；
+- 原生 App；
+- AI 视频；
+- 图像生成；
+- 角色长期记忆；
+- 世界模型；
+- Agent 群；
+- 自研生成模型。
+
+当前瓶颈不是基础设施容量，而是产品闭环没有经过真人验证。
+
+---
+
+# 2. 最大的前端问题：现在还是“工程演示页”
+
+当前 CommunityApp 里仍有大量只适合开发者看的信息，例如：
+
+- “API ONLINE”；
+- “SERVER-BACKED COMMUNITY PREVIEW”；
+- “SQLite”；
+- “两台电脑可以共同创造同一个故事世界”；
+- 原始 provenance id；
+- branch_root_node_id；
+- branched_from_node_id；
+- 深度 D1/D2 的工程表达。
+
+这些信息证明系统能运行，但普通读者并不关心。
+
+v0.11 的前端原则：
+
+> **用户看到故事，不看到系统。**
+
+内部仍然保存完整 provenance，但 UI 只展示用户能理解的东西：
+
+~~~text
+官方故事
+社区续写
+来自「她没有登上列车」
+作者 @槐序
+1.2k 阅读 · 83 喜欢
+~~~
+
+而不是：
+
+~~~text
+branch_root_node_id = node-a3ff2...
+branched_from_node_id = node-91ef...
+depth = 2
+~~~
+
+---
+
+# 3. 前端最终信息架构
+
+当前的：
+
+~~~text
+/                     local demo
+/?mode=community       community preview
+/?mode=community&story=...
+~~~
+
+应逐步退出正式产品入口。
+
+v0.11 推荐引入 Vue Router，把正式产品变成唯一主入口。
+
+## 3.1 正式路由
+
+~~~text
+/                               故事发现 / 作品库
+/story/:storyId                 从故事开篇进入阅读
+/story/:storyId/:nodeId         深链接到一个具体节点
+/verify-email?token=...         邮箱验证
+/reset-password?token=...       密码重置
+~~~
+
+暂时不需要：
+
+~~~text
+/profile/:user
+/settings
+/notifications
+/admin
+~~~
+
+账号操作继续使用 modal 即可。
+
+---
+
+## 3.2 原 local-first demo 怎么处理
+
+不要在正式导航里继续出现“本地 Demo”。
+
+建议：
+
+1. CommunityApp 成为正式 App；
+2. 原 local-first App 移到 legacy / lab 入口；
+3. 生产首页不再让用户选择“本地版 / 社区版”；
+4. 保留原代码和测试，直到确认没有迁移价值，再决定是否删除。
+
+建议目录：
+
+~~~text
+src/
+  app/
+    AppShell.vue
+  views/
+    LibraryView.vue
+    ReaderView.vue
+    VerifyEmailView.vue
+    ResetPasswordView.vue
+  legacy/
+    LocalPrototype.vue
+~~~
+
+v0.11 不要求立即搬完所有文件；先建立新入口，再逐步迁移。
+
+---
+
+# 4. 首页 / 作品库应该怎么写
+
+首页的唯一任务：
+
+> **让用户快速找到一个想读的故事并开始。**
+
+不要在首页解释技术架构。
+
+## 4.1 页面结构
+
+~~~text
+BranchVerse
+
+每个选择，都是新的故事。
+
+[继续上次阅读]          <- 有本地阅读进度时显示
+
+精选故事
+┌────────────────────┐
+│ 雨夜列车             │
+│ 一次错过，会产生多少种人生？ │
+│ 悬疑 · 情感 · 12 条路线     │
+│ [开始阅读]           │
+└────────────────────┘
+
+最新社区续写
+...
+~~~
+
+第一阶段甚至可以只有 1–3 个故事。
+
+**内容少时不要伪装成“大平台”。**
+
+---
+
+## 4.2 Story Card
+
+至少显示：
+
+- 标题；
+- 一句话简介；
+- tags；
+- 节点数 / 社区路线数；
+- 阅读数；
+- CTA。
+
+不要显示：
+
+- owner UUID；
+- root node id；
+-数据库/服务器信息。
+
+---
+
+## 4.3 阅读进度
+
+v0.11 加一个轻量的本地阅读进度：
+
+~~~text
+branchverse:reading-progress:v1
+~~~
+
+建议结构：
+
+~~~ts
+type ReadingProgress = {
+  storyId: string
+  nodeId: string
+  path: string[]
+  updatedAt: string
+}
+~~~
+
+用途：
+
+- 首页“继续阅读”；
+- 刷新后回到当前节点；
+- 不要求登录；
+- 不写服务器。
+
+这符合“play first”的原则。
+
+---
+
+# 5. Reader：整个产品最重要的页面
+
+Reader 必须优先于创作后台。
+
+目标：
+
+> 打开以后 90% 的视觉注意力在故事正文和“接下来怎么办”。
+
+## 5.1 推荐布局
+
+桌面：
+
+~~~text
+← 作品库                故事标题
+
+官方路线 / 社区续写
+当前章节标题
+
+正文……
+正文……
+正文……
+
+接下来呢？
+
+[ 她选择留下 ]
+  @作者 · 1.2k 阅读 · 83 喜欢
+
+[ 她登上最后一班列车 ]
+  官方路线
+
+[ 十年后再见 ]
+  @作者 · 416 阅读
+
++ 我想写另一个发展
+~~~
+
+移动端：
+
+- 单列；
+- 正文优先；
+- 选择卡片全宽；
+- 创作按钮放在选择列表后；
+- 不固定复杂侧栏。
+
+---
+
+## 5.2 路线来源怎么展示
+
+保留 provenance，但人类化：
+
+~~~text
+这是一条社区续写
+从「她没有登上列车」开始分叉
+作者 @槐序
+~~~
+
+路线树可以作为“查看故事地图”的次级功能，不要常驻 Reader 主界面。
+
+---
+
+## 5.3 返回和浏览历史
+
+正式 URL 必须跟随当前 node：
+
+~~~text
+/story/rain-train/node-xxx
+~~~
+
+选择一个分支时 push router history。
+
+这样：
+
+- 浏览器返回键自然可用；
+- 可以复制当前剧情链接；
+- 邮件/聊天分享后能直接打开当前节点；
+- 刷新不丢当前阅读位置。
+
+Reader 内自己的 path 仍用于展示路线历史，但不要与浏览器 history 对抗。
+
+---
+
+# 6. 分支选择 UI
+
+当前 listChoices + ranking 的后端能力保留。
+
+产品上分三类：
+
+~~~text
+官方路线
+社区热门
+社区最新
+~~~
+
+第一版不必提供三个明显的排序按钮一直占空间。
+
+推荐：
+
+1. 官方路线优先显示；
+2. 社区续写按 hot 排；
+3. 用户点击“更多路线”后才出现“热门 / 最新”。
+
+原因：普通读者首先想读故事，不是操作一个排行榜。
+
+---
+
+# 7. 创作流程：降低到最低摩擦
+
+当前 Composer 的工程模型是对的，但字段语义要变得像“续写故事”。
+
+## 7.1 入口
+
+统一使用：
+
+> **从这里续写**
+
+不要：
+
+- Create server branch；
+- fork；
+- branch root；
+- publish node。
+
+---
+
+## 7.2 第一版编辑器
+
+推荐：
+
+~~~text
+从「她转身走进雨里」继续
+
+这个选择叫什么？
+[ 她决定追上去                       ]
+
+接下来发生了什么？
+┌─────────────────────────────────┐
+│                                 │
+│                                 │
+└─────────────────────────────────┘
+
+路线标题（可选）
+[                                   ]
+
+□ 这是一个结局
+
+[发布续写]
+~~~
+
+内部仍然映射：
+
+~~~text
+choiceLabel
+body
+title
+ending
+~~~
+
+---
+
+## 7.3 title 是否必填
+
+后端暂时可以继续要求 title。
+
+前端可以把它变成可选：
+
+如果为空：
+
+1. 从 choiceLabel 生成；
+2. 或正文首句截断生成。
+
+例如：
+
+~~~text
+title = choiceLabel.slice(0, 60)
+~~~
+
+这样减少一个必填字段，不需要改数据库。
+
+---
+
+## 7.4 AI 按钮先留接口，不实现
+
+v0.11 可以在组件结构上预留：
+
+~~~text
+[帮我起草]
+~~~
+
+但默认隐藏 / feature flag off。
+
+真正加入 AI 文本生成应该发生在**文本闭环已经有人使用之后**。
+
+否则无法判断：
+
+- 用户喜欢“分支小说”；
+- 还是只喜欢“点一下 AI 生成”。
+
+---
+
+# 8. Auth 如何嵌进产品
+
+账号系统按 [v0.10](account-flow-v0.10.md) 实现。
+
+Reader 永远允许匿名阅读。
+
+需要身份的动作：
+
+~~~text
+点赞
+从这里续写
+发布续写
+~~~
+
+其中建议：
+
+- 点赞：有 session 即可；
+- 发布：必须 active / verified；
+- 创建顶层 Story：v0.11 暂不开放给普通用户。
+
+关键体验：
+
+~~~text
+用户写完
+→ 点击发布
+→ 注册
+→ 邮箱验证
+→ 回原页面
+→ 自动发布刚才的草稿
+~~~
+
+账号系统不能把用户从故事里“带走”。
+
+---
+
+# 9. v0.11 不开放“人人创建新 Story”
+
+虽然后端已经支持 create_story，但 v0.11 前端**不要公开一个“创建新作品”入口**。
+
+原因：
+
+当前要验证的是：
+
+> 用户会不会从已有故事的具体节点产生二创冲动。
+
+如果同时开放：
+
+- 新建世界；
+- 新建故事；
+- 角色设定；
+- 世界观；
+- 封面；
+- tags；
+- 官方路线管理；
+
+测试信号会被创作工具复杂度污染。
+
+第一批内容策略：
+
+1. 由你准备 1 个旗舰故事；
+2. 再准备 1–2 个不同题材的短故事；
+3. 普通用户只做“从这里续写”。
+
+后台 create_story API 保留，供 seed / 管理员 / 内部内容制作使用。
+
+---
+
+# 10. 前端代码结构
+
+目标不是为了“漂亮架构”搬文件，而是让页面职责清楚。
+
+推荐逐步收敛到：
+
+~~~text
+src/
+  main.ts
+  router.ts
+
+  views/
+    LibraryView.vue
+    ReaderView.vue
+    VerifyEmailView.vue
+    ResetPasswordView.vue
+
+  components/
+    StoryCard.vue
+    ReaderHeader.vue
+    StoryBody.vue
+    RouteChoiceCard.vue
+    RouteChoices.vue
+    BranchComposer.vue
+    AuthModal.vue
+
+  composables/
+    useAuth.ts
+    useAuthSync.ts
+    useReader.ts
+    useReadingProgress.ts
+    useComposer.ts
+    useCommunity.ts
+
+  adapters/
+    apiStorySource.ts
+    localStorySource.ts
+
+  domain/
+    dataSource.ts
+    routes.ts
+    ranking.ts
+    outbox.ts
+    storyTools.ts
+
+  storage/
+    readingProgressStorage.ts
+    pendingActionStorage.ts
+    outboxStorage.ts
+~~~
+
+不要求一次移动所有旧文件。
+
+---
+
+# 11. 状态管理：暂时不要引入 Pinia
+
+v0.11 不需要为了“正规”再加一个状态库。
+
+继续使用 composables 即可。
+
+全局只需要少数长期状态：
+
+- auth；
+- 当前 reader；
+- draft；
+- pending action。
+
+如果未来页面明显增多、状态跨多个独立 view 大量共享，再评估 Pinia。
+
+现在增加它只会制造一次无产品收益的迁移。
+
+---
+
+# 12. 后端：继续单体，不重写
+
+目标形态：
+
+~~~text
+FastAPI
+  routers/
+      auth.py
+      stories.py
+      interactions.py
+
+  services/
+      auth.py
+      verification.py
+      stories.py
+      interactions.py
+
+  repository.py
+      AccountRepository
+      StoryRepository
+      InteractionRepository
+
+SQLite
+~~~
+
+不拆服务。
+
+不换 ORM。
+
+不改数据库，只为了“看起来更现代”。
+
+---
+
+# 13. 后端当前最值得补的：Reader 聚合接口
+
+当前社区 Reader 每移动一次，需要并行请求：
+
+1. get node；
+2. list choices；
+3. lineage。
+
+即使并行，也意味着一次点击触发 3 个 HTTP round trip。
+
+Railway 上真实网络延迟会比本地明显。
+
+建议新增一个专门服务 Reader 的聚合接口：
+
+~~~http
+GET /api/v1/stories/{story_id}/reader/{node_id}?ranking=hot
+~~~
+
+返回：
+
+~~~json
+{
+  "story": {
+    "id": "rain-train",
+    "title": "雨夜列车"
+  },
+  "node": {},
+  "choices": [],
+  "lineage": {
+    "ancestors": [],
+    "branch_root": null
+  }
+}
+~~~
+
+要求：
+
+- 一个 service transaction / connection；
+- counters 批量查询；
+- 不能产生 N+1；
+- 保留原 endpoints，避免一次性破坏其他调用方。
+
+前端 Reader 以后优先使用这个 endpoint。
+
+---
+
+# 14. 后端必须补作者公开信息
+
+当前 NodeOut 主要返回：
+
+~~~text
+author_id
+~~~
+
+前端最终很容易显示成：
+
+~~~text
+@user-<uuid>
+~~~
+
+这不是产品可接受的作者身份。
+
+v0.11 给公开 node 增加安全的作者摘要：
+
+~~~json
+{
+  "author": {
+    "id": "user-...",
+    "handle": "槐序",
+    "display_name": "槐序"
+  }
+}
+~~~
+
+绝对不要返回：
+
+- email；
+- email_verified_at；
+- session；
+- account 内部字段。
+
+Repository 应批量查询作者，不能对 choices 每个 node 单独查一次。
+
+---
+
+# 15. API：哪些保留
+
+现有故事 API 的语义尽量不动：
+
+~~~text
+GET  stories
+GET  story
+GET  node
+GET  choices
+GET  lineage
+POST node / publish
+PUT/POST like
+POST events
+~~~
+
+v0.11 新增的主要能力：
+
+~~~text
+GET /stories/{story_id}/reader/{node_id}
+~~~
+
+以及 v0.10 auth 接口。
+
+不要为了 URL 漂亮重写整套 API。
+
+产品 URL 和 API URL 没必要长得一样。
+
+---
+
+# 16. 用户行为数据：现在开始认真收
+
+如果以后要训练自己的叙事模型，最有价值的资产不是“AI 自动生成了多少文字”，而是：
+
+> 人在什么剧情上下文中做了什么选择。
+
+当前已经有：
+
+- play；
+- complete；
+- branch_open；
+- branch_publish（服务端）。
+
+v0.11 建议补最少一项：
+
+~~~text
+choice_select
+~~~
+
+记录：
+
+~~~json
+{
+  "story_id": "...",
+  "from_node_id": "...",
+  "to_node_id": "...",
+  "session_id": "..."
+}
+~~~
+
+它回答：
+
+> 在一个选择点，用户真正选了哪一条。
+
+---
+
+## 16.1 第一阶段真正关心的指标
+
+不要优先做 DAU dashboard。
+
+先看：
+
+### Reader
+
+- story open → 第一个选择点到达率；
+- 每个选择点的路线选择分布；
+- route completion rate；
+- 每个 session 探索多少不同路线；
+- 是否回到分支点重新选择。
+
+### Creator
+
+- branch_open / create click rate；
+- create → started writing；
+- started → publish；
+- 哪些 node 最容易触发创作；
+- 发布后的路线被多少人继续阅读。
+
+未来 narrative preference model 的数据基础，就是这些事件和故事图的组合。
+
+---
+
+# 17. 不要把 analytics 做成监控平台
+
+v0.11 只存原始结构化事件。
+
+先通过：
+
+- SQLite 查询；
+- 简单脚本；
+- 必要时导出 CSV；
+
+做分析。
+
+不要现在引入：
+
+- ClickHouse；
+- Kafka；
+- Mixpanel clone；
+- 自建数据仓库。
+
+等真实数据量证明需要再说。
+
+---
+
+# 18. 后端内容权限
+
+v0.11 建议权限保持简单。
+
+## 匿名
+
+- 看 public story；
+- 读 public/canon/community node；
+- 记录匿名阅读 event。
+
+## 已登录未验证
+
+- 上述全部；
+- 点赞；
+- 保存本地 draft；
+- 不能发布 UGC。
+
+## active / verified
+
+- 上述全部；
+- 发布 community continuation。
+
+## story owner / internal creator
+
+- 创建 canon node；
+- 创建 story。
+
+普通用户 v0.11 不暴露“创建 story”。
+
+---
+
+# 19. 内容删除与修改：先做最小策略
+
+不要在 v0.11 做复杂 version history。
+
+但上线给陌生人之前，需要至少有一个“止血手段”。
+
+建议最低要求：
+
+- 管理员能隐藏某个 node；
+- 被隐藏 node 不进入正常 choices / discovery；
+- 不直接物理删除，避免破坏 descendants provenance。
+
+第一版甚至可以是 CLI / 管理脚本，不需要 admin UI。
+
+用户自助编辑、撤回、版本历史放后续。
+
+---
+
+# 20. 前端错误处理
+
+普通用户不应该看到：
+
+- 422；
+- HTTP status；
+- constraint；
+- UUID；
+- idempotency；
+- API offline。
+
+建议映射为产品语言。
+
+例如：
+
+~~~text
+401
+→ 登录状态已失效，请重新登录。
+
+403 email not verified
+→ 请先确认邮箱，确认后会继续发布。
+
+409 idempotency conflict
+→ 这次发布状态异常，请重新确认草稿后再试。
+
+429
+→ 操作太频繁，请稍后再试。
+
+network
+→ 网络暂时不可用，草稿已保留。
+~~~
+
+工程 detail 只进 log / dev mode。
+
+---
+
+# 21. Loading 与网络体验
+
+Reader 是内容产品，不应该每一次选择都让整页闪“正在加载”。
+
+原则：
+
+- 保留当前正文；
+- 选择卡片进入 loading 状态；
+- 请求成功后切换正文；
+- 失败则原 node 不动；
+- prefetch 热门 choices 可后续做，不是首版要求。
+
+Reader 聚合 endpoint 完成后，再评估是否需要预取。
+
+---
+
+# 22. 旗舰故事比更多功能重要
+
+v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
+
+建议旗舰故事：
+
+- 10–20 分钟可走完一条路线；
+- 5–10 个关键节点；
+- 至少 3 个有明显差异的结局；
+- 2–3 个特别容易让人产生“我想改这里”的节点；
+- 开头 1 分钟内出现明确冲突；
+- 文本质量比故事数量重要。
+
+第一批测试不要放 20 个半成品。
+
+宁可：
+
+~~~text
+1 个真正好玩的故事
++
+2 个不同题材短故事
+~~~
+
+---
+
+# 23. 实施顺序
+
+## Phase 0 — v0.10 Auth
+
+先完成：
+
+- account state / capabilities；
+- 两阶段注册；
+- 邮箱验证恢复；
+- draft / pending action；
+- password reset。
+
+这是正式用户流程的前置条件。
+
+---
+
+## Phase 1 — 正式前端入口
+
+目标：去掉 preview 感。
+
+工作：
+
+1. 引入 Vue Router；
+2. / 成为 Library；
+3. /story/:storyId/:nodeId 成为 Reader；
+4. 移除正式页面的 API/SQLite/preview 文案；
+5. local demo 从主导航撤下；
+6. 当前 story/node 进入 URL；
+7. 加 ReadingProgress。
+
+完成标准：
+
+> 一个陌生人打开首页，不需要解释就知道这是“可以选择剧情路线的故事网站”。
+
+---
+
+## Phase 2 — Reader 产品化
+
+工作：
+
+1. 正文布局；
+2. choice card；
+3. 官方 / 社区来源的人类化展示；
+4. 浏览器 back；
+5. 分享深链接；
+6. 作者 handle；
+7. 点赞；
+8. “从这里续写”。
+
+完成标准：
+
+> 用户可以连续读完整个故事，而不会接触任何工程术语。
+
+---
+
+## Phase 3 — Backend Reader API
+
+工作：
+
+1. reader aggregate endpoint；
+2. 作者 public summary；
+3. 批量 query 防 N+1；
+4. choice_select event；
+5. 保留原 endpoint 兼容；
+6. API tests。
+
+完成标准：
+
+> Reader 一次导航核心数据只需要一个主请求。
+
+---
+
+## Phase 4 — Composer 产品化
+
+工作：
+
+1. “从这里续写”；
+2. choiceLabel + body 为主要字段；
+3. title 可选并自动生成 fallback；
+4. draft persistence；
+5. auth v0.10 seamless resume；
+6. publication outbox 继续负责网络失败。
+
+完成标准：
+
+> 从产生想法到进入正文输入框，不超过一次点击。
+
+---
+
+## Phase 5 — 内容与第一轮用户测试
+
+工作：
+
+1. 写旗舰故事；
+2. 准备 2 个短故事；
+3. Railway 上真实 E2E；
+4. 找 5–20 个不知道设计意图的人试玩；
+5. 不解释产品；
+6. 记录行为和访谈。
+
+测试重点：
+
+- 能不能自己理解“选择路线”；
+- 会不会主动走第二条路线；
+- 会不会点“从这里续写”；
+- 是否真的发布；
+- 最后能否用一句话解释 BranchVerse。
+
+---
+
+# 24. 第一轮用户测试之前，不再加什么
+
+测试前禁止因为“看起来还不完整”而补：
+
+- AI 写作；
+- 图像；
+- BGM；
+- 角色立绘；
+- 视频；
+- follow；
+- 评论；
+- 排行榜大屏；
+- 推荐；
+- 创作者收益；
+- 复杂个人中心。
+
+第一轮测试失败时，这些功能不会告诉我们核心机制为什么失败。
+
+---
+
+# 25. AI 文本生成什么时候进
+
+满足下面条件后，再做 v0.12 AI Draft：
+
+- 有真实用户完成阅读；
+- 有真实 create click；
+- 有人真的手写过分支；
+- 能确认创作摩擦确实是问题。
+
+第一版 AI 只做：
+
+~~~text
+用户输入剧情方向
+    ↓
+现有 LLM
+    ↓
+生成一段 continuation draft
+    ↓
+用户修改
+    ↓
+发布
+~~~
+
+不要先训练模型。
+
+先收真实：
+
+- context；
+- user direction；
+- generated draft；
+- user edit；
+- published version；
+- downstream reads / likes / choices。
+
+这些数据以后比“批量合成小说语料”更有价值。
+
+---
+
+# 26. 前后端 Definition of Done
+
+## Frontend
+
+- [ ] 正式首页不再出现 local/community 模式选择；
+- [ ] 正式 UI 不出现 API / SQLite / UUID / provenance 字段名；
+- [ ] Vue Router 支持首页、story、node、verify、reset；
+- [ ] 当前 node 有稳定可分享 URL；
+- [ ] 浏览器返回键行为正确；
+- [ ] 匿名可以完整阅读；
+- [ ] ReadingProgress 能恢复；
+- [ ] choice cards 能区分官方与社区路线；
+- [ ] 作者显示 handle，而不是 user UUID；
+- [ ] “从这里续写”流程可理解；
+- [ ] draft 刷新不丢；
+- [ ] v0.10 注册/验证完成后可以继续原发布动作；
+- [ ] mobile 阅读体验可用。
+
+## Backend
+
+- [ ] FastAPI + SQLite 保持单体；
+- [ ] narrative/provenance contract 不变；
+- [ ] reader aggregate endpoint 完成；
+- [ ] Node public output 有安全作者摘要；
+- [ ] reader endpoint 无 N+1；
+- [ ] choice_select 可记录；
+- [ ] 现有 rate limit / auth / visibility 不退化；
+- [ ] publication idempotency 不退化；
+- [ ] Railway Volume 数据持久化验证通过；
+- [ ] CI 全绿。
+
+## Product
+
+- [ ] 至少 1 个完整旗舰故事；
+- [ ] 至少 3 个明显不同结局；
+- [ ] 至少 2 个强创作诱因节点；
+- [ ] 5–20 名陌生测试用户完成试玩；
+- [ ] 收集真实选择与创作漏斗数据。
+
+---
+
+# 27. 给 Agent 的实施约束
+
+1. 不重写 narrative/provenance。
+2. 不把 SQLite 换掉。
+3. 不引入 Pinia，除非有明确跨 view 状态问题无法由 composable 解决。
+4. 不为了 URL 美观重写已有 API。
+5. 新 reader endpoint 必须复用现有 StoriesService/Repository 规则，而不是复制权限逻辑。
+6. author public summary 绝不包含 email。
+7. 正式前端不展示内部 node id / user id。
+8. local prototype 与正式产品分离时，先保证原测试仍能跑，再决定删除。
+9. publication outbox 的语义不变。
+10. analytics 只加真正回答产品问题的事件。
+11. 每个 phase 独立提交并保持 CI 绿色。
+12. 所有 UI 改动优先 mobile reader。
+13. 不顺手加入未来蓝图中的 AI、图片、视频或游戏功能。
+
+---
+
+# 28. 当前优先级
+
+如果只能按顺序做五件事：
+
+~~~text
+1. 完成 v0.10 账号流程
+2. 把 Community Preview 变成正式 Library + Reader
+3. 做 Reader 聚合接口 + 作者公开信息
+4. 把“从这里续写”创作流程降到最低摩擦
+5. 做旗舰故事并找真人测试
+~~~
+
+在这五件完成前，继续增加未来功能的收益都低于把文本闭环跑通。
+
+---
+
+## 最终判断标准
+
+v0.11 不是看代码量，也不是看页面数量。
+
+只看一个陌生用户能否自然完成：
+
+~~~text
+打开 BranchVerse
+→ 找到故事
+→ 开始读
+→ 做选择
+→ 看另一条路线
+→ 从某个节点续写
+→ 注册并验证
+→ 发布
+→ 其他人能读到
+~~~
+
+如果这一条流畅成立，BranchVerse 才真正拥有了向视觉故事、AI 互动故事和多模态叙事继续演进的第一层产品基础。
