@@ -139,7 +139,12 @@ type PlaybackPolicy =
 /studio/story/:storyId             Story Studio
 ~~~
 
-兼容现有深链接 /story/:storyId/:nodeId，暂时 redirect 到 /story/:storyId/read/:nodeId，不一次性破坏已分享 URL。
+`/read/:nodeId` 这个形态由 v0.11 直接落地（见 `text-platform-v0.11.md` §3.1），裸形态
+`/story/:storyId/:nodeId` **从未对外暴露过**，因此这里不需要兼容重定向。
+
+> 不要因为"v0.12 换了路径形态"就补一条 redirect——没有已分享的旧 URL 需要保护，
+> 加了反而是凭空造出一个永久兼容契约。v0.12 的 `/immersive/:nodeId`、`/map`、`/lineage`
+> 相对 v0.11 是纯新增。
 
 **部署前置条件：** 当前 FastAPI `StaticFiles(html=True)` 不会自动把任意 `/story/... /search /studio/...` 路径回退到 `index.html`。Router slice 必须同时实现 production SPA fallback，并保证 `/api/*`、`/health`、docs/OpenAPI 和真实静态资源不会被 fallback 吞掉。CI 增加 direct-open + refresh + back/forward 集成测试。
 
@@ -748,6 +753,15 @@ variant_cta_from_map
 同时继续区分 server-authoritative facts，例如 `branch_publish / story_publish / variant_story_created`，这些不能由客户端 events endpoint 自报。
 
 当这些事件开始承担漏斗/实验依据时，增加 client-generated `event_id` + 唯一约束/幂等语义，避免网络重试重复计数。
+
+> ⚠️ 两笔被漏掉的迁移成本，实现前必须先定方案：
+>
+> 1. `event_id` 是**真的新列 + 新唯一索引**。（v0.11 §16.2 说的"不必为 `from_node_id` 立即加数据库
+>    字段"只针对那一个字段，不构成"events 表不加列"的总括主张，别误读成冲突已解决。）
+> 2. 本节新增的 9 个事件类型会撞上 `events.event_type` 的 CHECK 约束。SQLite 改不了 CHECK，只能走
+>    12 步表重建。
+>
+> 约束细节、已核实的减轻因素与 A/B 方案见 `text-platform-v0.11.md` §17.1.1。
 
 更保守的第一版不把完整搜索词写入长期 analytics；只记录 search_submit、query length、result count 等。
 

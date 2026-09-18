@@ -39,7 +39,10 @@
 14. account deletion 在加入 draft Story 后必须重新定义；
 15. AGENTS.md 仍在指导 Agent 按“静态 JSON/localStorage MVP”工作，已经与仓库现状冲突；
 16. 本地旧产品与 server-backed 正式产品的维护责任没有彻底切开；
-17. 未来多模态、搜索服务、Postgres、AI provider 的扩展点应该保留，但不能提前实现。
+17. 未来多模态、搜索服务、Postgres、AI provider 的扩展点应该保留，但不能提前实现；
+18. 规划把“继续用当前 events 表”当成零成本，但 `event_type` 的 CHECK 约束在 SQLite 里改不动，新增约 20 个事件类型需要 12 步表重建；
+19. v0.11 与 v0.12 对 Reader 深链接规定了两种路径形态，先落地的那个会变成永久 redirect 契约；
+20. v0.10 §8.1 明写验证链接“不必改成单独路由”，v0.11 §3.1 却改成了 `/verify-email`、`/reset-password`，两边都没承认这个取代关系，也没规定已发出邮件的过渡窗口。
 
 ---
 
@@ -422,6 +425,82 @@ UserOut 与 PublicAuthor 必须继续分开，PublicAuthor 永不含 email/accou
 Creator 规划新增 PATCH endpoints，但当前 CORS allow_methods 没有 PATCH。
 
 同源生产不受影响，但仓库明确支持显式跨 origin 配置，所以实现 Studio API 时必须补 PATCH 并测试。
+
+## 2.11 events 表的 CHECK 约束不是零成本
+
+v0.11 §17.1 写的是“继续使用 SQLite 的 events 表即可”，v0.12 又新增 9 个事件类型。但当前 schema 是：
+
+~~~sql
+event_type TEXT NOT NULL CHECK (event_type IN ('play', 'complete', 'branch_open', 'branch_publish'))
+~~~
+
+SQLite 无法 ALTER 一条 CHECK 约束。v0.11 + v0.12 合计约 20 个新事件类型，意味着 **12 步表重建**
+（建新表 → 拷数据 → drop → rename），正是 `AGENTS.md` §7 警告的“不要写跑不起来的迁移伪代码”，
+与本报告 §2.4 是同一类约束。
+
+两个已核实的减轻因素：
+
+- 没有任何表对 `events` 建外键，所以重建**不需要** `PRAGMA foreign_keys=OFF`。这一点必须核实，因为
+  现有迁移框架在 `BEGIN IMMEDIATE` **之前**就执行了 `PRAGMA foreign_keys = ON`，而该 pragma 在事务内
+  是 no-op —— 框架目前无法为单条迁移临时关闭它。
+- 现有 fresh-DB / upgraded-DB schema 一致性测试会兜住重建导致的漂移。
+
+另外 v0.12 §18 要求的 client `event_id` + 唯一约束是**真的新列 + 新索引**，不属于“继续用现有表”能
+覆盖的范围。
+
+实现前必须二选一（两份规划文档均已标注，未替该 slice 决定）：
+
+~~~text
+A. 一次性放宽 CHECK，枚举由 schemas.py 的 EventType Literal 单一持有
+   → 此后新增事件类型不再触发迁移
+B. 保留 CHECK，每个里程碑批量重建一次表
+   → DB 层完整性最强，但 v0.11、v0.12 各背一次重建
+~~~
+
+无论选哪个，先修既存脱节：`schemas.py` 的 `EventType` 是 `Literal["play", "complete", "branch_open"]`，
+缺 `branch_publish`（DB CHECK 中有）。见 `code-audit-2026-09.md` §2.4-4。
+
+## 2.12 Reader 深链接路径形态必须一次定死
+
+v0.11 §3.1 规定 `/story/:storyId/:nodeId`，v0.12 §2 改成 `/story/:storyId/read/:nodeId` 并要求从前者
+redirect。
+
+关键事实：**当前产品没有 Vue Router，裸形态从未对外暴露过。**
+
+所以正确解法不是“先裸后改再重定向”，而是让 v0.11 直接采用 `/read/:nodeId`。否则 v0.11 上线后被分享
+的 URL 会把那条 redirect 变成永久兼容契约——一个凭空造出来的负担。
+
+*已修正*：v0.11 §3.1 / §5.3 / Phase 1 已改为 `/read/:nodeId`，creator-v0.11 §16 同步；v0.12 §2 已改为
+说明“为什么没有重定向”，避免后来者看到路径形态变化就重新补一条。
+
+## 2.13 验证/重置链接形态被取代，但没人承认
+
+v0.10 §8.1 明确写了：
+
+~~~text
+/?mode=community&verify=<token>
+不必改成单独路由。
+~~~
+
+v0.11 §3.1 却规定：
+
+~~~text
+/verify-email?token=...
+/reset-password?token=...
+~~~
+
+两份文档都没提到这是一次取代。v0.10 的决定本身没错——它不引入 Vue Router，账号操作全走 modal
+（`AuthView`）。错的是没写清适用边界，于是"不必改成单独路由"读起来像永久契约。
+
+**注意这里的结论与 §2.12 相反。** §2.12 的旧路径从未对外暴露，所以正确做法是直接用新形态、不留兼容；
+而验证/重置链接**已经写进真实发出的邮件里**，所以必须留一段兼容期，否则部署瞬间用户手里的有效链接会 404。
+
+兼容期长度等于配置的 token TTL（`BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES`，代码默认 `24 * 60` 分钟；
+reset 规划值 30 分钟），**不能写死 24h**——运维调高 TTL 后，写死的兼容期会短于 token 实际寿命。
+过了窗口即可移除，属有期限兼容而非永久契约。
+
+*已修正*：v0.10 §8.1 / §10.5 已标注范围边界与被取代关系；v0.11 §3.1 已写明取代关系、过渡窗口
+与"为什么这里需要兼容而 §2.12 不需要"。
 
 ---
 

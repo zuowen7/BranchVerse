@@ -199,10 +199,31 @@ v0.11 推荐引入 Vue Router，把正式产品变成唯一主入口。
 ~~~text
 /                               故事发现 / 作品库
 /story/:storyId                 从故事开篇进入阅读
-/story/:storyId/:nodeId         深链接到一个具体节点
+/story/:storyId/read/:nodeId    深链接到一个具体节点（互动阅读）
 /verify-email?token=...         邮箱验证
 /reset-password?token=...       密码重置
 ~~~
+
+节点深链接**直接采用 v0.12 的 `/read/:nodeId` 形态**，不用 `/story/:storyId/:nodeId`。
+
+理由：当前产品还没有 Vue Router，裸形态从未对外暴露过，所以现在采用 `/read/:nodeId` 不产生任何
+迁移成本；反之若 v0.11 先用裸形态、v0.12 再改，那条 redirect 会因为已经有人分享过 URL 而变成
+**永久兼容契约**。v0.12 的 `/immersive/:nodeId`、`/map`、`/lineage` 届时是纯新增。
+
+`/verify-email` 与 `/reset-password` 这两条**取代** v0.10 §8.1 / §10.5 的 query 形态
+（`/?mode=community&verify=<token>`、`?reset=<token>`）。v0.10 当时明确写了"不必改成单独路由"，
+那是因为它不引入 Router；这里改了，所以 Router slice 必须承接过渡窗口：
+
+~~~text
+部署前已发出的邮件仍带旧形态链接
+→ 兼容窗口 = 配置的 token TTL（BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES，默认 24h）
+→ 该窗口内旧 query 形态必须继续可用（接受并转跳到新路由）
+~~~
+
+这是有期限的兼容，不是永久契约：过了 token TTL 就可以移除。窗口跟着**配置值**走而不是写死 24h，
+否则运维把 TTL 调高后，兼容期会比 token 实际寿命短，用户手里的有效链接会 404。
+
+与上面 `/read/:nodeId` 的情况相反——那边从未暴露过所以不需要兼容，这边已经写进真实邮件里了所以需要。
 
 暂时不需要：
 
@@ -412,7 +433,7 @@ Reader 必须优先于创作后台。
 正式 URL 必须跟随当前 node：
 
 ~~~text
-/story/rain-train/node-xxx
+/story/rain-train/read/node-xxx
 ~~~
 
 选择一个分支时 push router history。
@@ -1130,6 +1151,44 @@ branch_open
 
 继续使用 SQLite 的 events 表即可。
 
+### 17.1.1 ⚠️ 但 event_type 的 CHECK 约束改不动
+
+"继续用当前 events 表"不等于"零迁移"。`server/app/database.py` 里 events 表带一条：
+
+~~~sql
+event_type TEXT NOT NULL CHECK (event_type IN ('play', 'complete', 'branch_open', 'branch_publish'))
+~~~
+
+而 v0.11 + v0.12 规划要新增的事件类型合计约 20 个（`story_open`、`choice_select`、
+`draft_started`、`reader_mode_enter`、`map_open`、`search_submit`、`variant_story_created`……）。
+
+SQLite **不能** ALTER 一条 CHECK 约束，唯一路径是 12 步表重建（建新表 → 拷数据 → drop → rename）。
+这正是 `AGENTS.md` §7 警告的"不要写跑不起来的迁移伪代码"。本节原先只说"继续用 events 表即可"，
+低估了这笔成本。
+
+两个已核实的减轻因素：
+
+1. **没有任何表对 events 建外键**，所以重建不需要 `PRAGMA foreign_keys=OFF`。这一点很关键——
+   现有迁移框架在 `database.py` 里于 `BEGIN IMMEDIATE` **之前**就把 `foreign_keys=ON` 打开了，
+   而该 pragma 在事务内是 no-op，框架目前无法为单条迁移临时关掉它。
+2. 现有的 fresh-DB / upgraded-DB schema 一致性测试会兜住重建导致的 schema 漂移。
+
+**实现前必须先选定方案**（本文档不替这个 slice 决定）：
+
+~~~text
+A. 一次性放宽 CHECK，枚举归 schemas.py 的 EventType Literal 单一持有
+   → 此后新增事件类型只是代码改动，不再触发迁移
+   → 代价：DB 层不再拦截非法值（HTTP 边界已由 Pydantic 拦住，服务端写入是内部路径）
+
+B. 保留 CHECK，每个里程碑批量重建一次表
+   → DB 层完整性最强
+   → 代价：v0.11、v0.12 各背一次表重建 + schema 一致性验证
+~~~
+
+顺带：`schemas.py` 的 `EventType` 目前是 `Literal["play", "complete", "branch_open"]`，
+**缺 `branch_publish`**（DB CHECK 里有）。这是 `code-audit-2026-09.md` §2.4-4 已记录的既存脱节。
+无论选 A 还是 B，都应先把枚举收成单一来源，否则每加一个事件类型都要改两处。
+
 需要的分析方式：
 
 ~~~text
@@ -1666,7 +1725,7 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 1. 引入 Vue Router；
 2. / 成为 Library；
-3. /story/:storyId/:nodeId 成为 Reader；
+3. /story/:storyId/read/:nodeId 成为 Reader；
 4. 移除正式页面的 API/SQLite/preview 文案；
 5. local demo 从主导航撤下；
 6. 当前 story/node 进入 URL；

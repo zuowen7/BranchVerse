@@ -1255,7 +1255,7 @@ Creator 从零创建 Original：
 Member 从 Reader 衍生 Variant：
 
 ~~~text
-/story/:storyId/:nodeId
+/story/:storyId/read/:nodeId
 → [开启另一个世界]
 → /studio/derive?story=...&node=...
 ~~~

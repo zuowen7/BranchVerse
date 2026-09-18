@@ -602,6 +602,14 @@ outbox
 
 不必改成单独路由。
 
+> **这条只在 v0.10 范围内成立**，理由是 v0.10 不引入 Vue Router（账号操作全部走 modal，见 §10 的
+> `AuthView`）。它已被 `text-platform-v0.11.md` §3.1 取代——v0.11 引入 Router 后改用
+> `/verify-email?token=...`。不要把它当永久契约来设计。
+>
+> 因此 v0.11 上线时必须处理**过渡窗口**：部署前发出的验证邮件仍带旧形态链接，窗口长度等于配置的
+> token TTL（`BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES`，默认 24h），旧 query 形态在窗口内需继续可用
+> （接受并转跳到新路由即可）。
+
 ## 8.2 验证成功后的行为
 
 验证页：
@@ -781,6 +789,9 @@ type AuthView =
 ## 10.5 Reset Password
 
 由 query 参数 reset=<token> 进入：
+
+> 与 §8.1 同理，这是 v0.10 无 Router 前提下的形态，v0.11 §3.1 改为 `/reset-password?token=...`。
+> reset token TTL 只有 30 分钟，过渡窗口远小于验证链接，但 v0.11 仍需明确承接旧 query 形态。
 
 ~~~text
 设置新密码
