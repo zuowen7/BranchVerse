@@ -59,6 +59,38 @@ describe('the draft a reader was writing', () => {
     // property that follows from it is that nothing lands in localStorage.
     expect(localStorage.getItem(DRAFT_KEY)).toBeNull()
   })
+
+  it('keeps a draft whose fields the reader emptied', () => {
+    // Emptied is not the same as absent: a reader who cleared the body and reloaded should find
+    // the other two fields where they left them, not an empty form.
+    const emptied = { ...draft, choiceLabel: '', body: '' }
+
+    saveDraft(emptied)
+
+    expect(loadDraft()).toEqual(emptied)
+  })
+
+  it('refuses a draft that says something the wrong shape about ending', () => {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, ending: 'false' }))
+
+    expect(loadDraft()).toBeNull()
+  })
+
+  it('refuses a draft with no timestamp, which is how a stale one would be recognised', () => {
+    const { updatedAt: _dropped, ...withoutTimestamp } = draft
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(withoutTimestamp))
+
+    expect(loadDraft()).toBeNull()
+  })
+
+  it('does not refuse a payload for carrying a field this build does not know', () => {
+    // Nothing here strips it: a newer tab may have written it, and a reader's own words are not
+    // this build's to throw away. What matters is that every field it does need still reads back,
+    // and the caller copies the fields it uses one by one rather than spreading the payload on.
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, mood: 'tense' }))
+
+    expect(loadDraft()).toMatchObject(draft)
+  })
 })
 
 describe('the request an account flow interrupted', () => {
@@ -93,5 +125,24 @@ describe('the request an account flow interrupted', () => {
     sessionStorage.setItem(PENDING_KEY, 'not json')
 
     expect(loadPendingAction()).toBeNull()
+  })
+
+  it('is refused when the like it names does not say whether it was on or off', () => {
+    sessionStorage.setItem(PENDING_KEY, JSON.stringify({ type: 'like', storyId: 'world', nodeId: 'child', enabled: 'yes' }))
+
+    expect(loadPendingAction()).toBeNull()
+  })
+
+  it('is refused when it names nothing at all', () => {
+    for (const payload of ['{}', '[]', 'null', '"publish"']) {
+      sessionStorage.setItem(PENDING_KEY, payload)
+      expect(loadPendingAction()).toBeNull()
+    }
+  })
+
+  it('does not refuse a request for carrying a field this build does not know', () => {
+    sessionStorage.setItem(PENDING_KEY, JSON.stringify({ type: 'publish', tabId: 'x' }))
+
+    expect(loadPendingAction()).toMatchObject({ type: 'publish' })
   })
 })

@@ -65,6 +65,32 @@ describe('how one tab tells another the account changed', () => {
     expect(heard).toEqual([])
   })
 
+  it('tells every subscriber, and keeps telling the one that stayed', () => {
+    const signals = createAuthSignals()
+    const first: string[] = []
+    const second: string[] = []
+    const stopFirst = signals.subscribe(reason => first.push(reason))
+    signals.subscribe(reason => second.push(reason))
+
+    window.dispatchEvent(new Event('focus'))
+    stopFirst()
+    window.dispatchEvent(new Event('focus'))
+
+    expect(first).toEqual(['focus'])
+    expect(second).toEqual(['focus', 'focus'])
+  })
+
+  it('tells a subscriber that arrives after the window is already being watched', () => {
+    const signals = createAuthSignals()
+    signals.subscribe(() => undefined)
+    const late: string[] = []
+    signals.subscribe(reason => late.push(reason))
+
+    window.dispatchEvent(new StorageEvent('storage', { key: AUTH_SIGNAL_KEY }))
+
+    expect(late).toEqual(['signal'])
+  })
+
   it('announces on the channel when the browser has one, and in storage either way', () => {
     const posted: unknown[] = []
     class FakeChannel {

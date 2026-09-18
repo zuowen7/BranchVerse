@@ -131,3 +131,85 @@ def test_the_identifier_field_is_what_the_endpoint_requires(client):
     assert register(client).status_code == 201
 
     assert client.post("/api/v1/auth/login", json={"password": PASSWORD}).status_code == 422
+
+
+# --- where the field's shape ends -----------------------------------------------------------
+
+
+def test_an_address_may_be_exactly_as_long_as_an_address_may_be(client):
+    """254 is the limit the register schema and the mail provider agree on, so an account created
+    at the limit must be reachable at the limit."""
+    address = "a" * (254 - len("@example.com")) + "@example.com"
+    assert len(address) == 254
+    assert register(client, email=address).status_code == 201
+    client.cookies.clear()
+
+    assert login(client, address).status_code == 200
+
+
+def test_an_identifier_one_character_past_that_is_refused(client):
+    """The pair matters: 254 accepted above, 255 refused here. One without the other proves
+    nothing about where the boundary is."""
+    assert login(client, "a" * (255 - len("@example.com")) + "@example.com").status_code == 422
+
+
+def test_a_handle_shaped_identifier_keeps_the_handle_length_rule(client):
+    """A handle is capped at 32 by registration, so login must not accept a 33rd character: a
+    shape one endpoint accepts and the other refuses is two ideas of what a name is."""
+    assert register(client, handle="h" * 32).status_code == 201
+    client.cookies.clear()
+
+    assert login(client, "h" * 32).status_code == 200
+    assert login(client, "h" * 33).status_code == 422
+
+
+def test_a_trimmed_identifier_is_measured_after_the_trim(client):
+    """`  @  ` is one character once trimmed, which is shorter than any identifier may be - so the
+    refusal comes from the length rule rather than from anything about the "@"."""
+    assert login(client, "  @  ").status_code == 422
+
+
+def test_an_address_is_not_held_to_the_handle_whitelist(client):
+    """The whitelist exists so one *public* name cannot be drawn to look like another. An address
+    is not a public name and its local part is not this platform's to restrict, so what is refused
+    is a handle that only looks like another handle - not an address that contains such a letter.
+    """
+    address = "l\u0435o@example.com"  # Cyrillic е
+    assert register(client, email=address).status_code == 201
+    client.cookies.clear()
+
+    assert login(client, address).status_code == 200
+
+
+def test_a_body_carrying_both_field_names_is_read_as_the_identifier(client):
+    """Precedence, pinned: during the changeover a body may carry both, and the canonical field is
+    the one that decides. The other is ignored rather than merged or refused."""
+    assert register(client).status_code == 201
+    client.cookies.clear()
+
+    signed_in = client.post("/api/v1/auth/login", json={
+        "identifier": "reader", "handle": "somebody-else", "password": PASSWORD,
+    })
+
+    assert signed_in.status_code == 200, signed_in.text
+    assert signed_in.json()["handle"] == "reader"
+
+
+@pytest.mark.parametrize("identifier", [12345, ["reader"], {"name": "reader"}, None, True])
+def test_an_identifier_that_is_not_text_is_refused(client, identifier):
+    assert client.post("/api/v1/auth/login", json={
+        "identifier": identifier, "password": PASSWORD,
+    }).status_code == 422
+
+
+def test_the_shortest_password_is_a_shape_question_rather_than_a_wrong_one(client):
+    """8 characters is the shortest a password may be. An 8-character attempt against a longer
+    password is therefore *shaped* correctly and fails on the password (401), while 7 never
+    reaches the comparison at all (422). Conflating the two is how a form tells a reader their
+    password is wrong when it was only too short."""
+    assert register(client).status_code == 201
+
+    assert login(client, ADDRESS, password="a" * 8).status_code == 401
+    assert login(client, ADDRESS, password="a" * 7).status_code == 422
+    assert login(client, ADDRESS, password="a" * 128).status_code == 401
+    assert login(client, ADDRESS, password="a" * 129).status_code == 422

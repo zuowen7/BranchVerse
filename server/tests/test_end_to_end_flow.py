@@ -19,10 +19,18 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
+from app.database import MIGRATIONS
 from app.main import create_app
 
 TIMESTAMP = "2026-09-07T00:00:00+00:00"
 LEGACY_PASSWORD = "an-existing-password"
+KEY = "the-key-the-composer-generated-before-the-interruption"
+# Derived rather than spelled out. These tests are about the flow, and a hardcoded history makes
+# them fail every time an unrelated migration is registered - which teaches a reader to update
+# the expectation without looking at it.
+FRESH_VERSIONS = [version for version, _ in MIGRATIONS]
+# A database that arrives carrying the v1 tables never needs the baseline, so it never records it.
+UPGRADED_VERSIONS = [version for version, _ in MIGRATIONS if version != 1]
 BRANCH = {
     "parent_id": "station", "title": "冲进雨里", "choice_label": "追出去",
     "body": "你越过安全线追了出去。", "kind": "community",
@@ -74,7 +82,7 @@ def deployed(tmp_path, monkeypatch, links):
 def test_a_reader_registers_confirms_and_publishes(deployed, links):
     with TestClient(create_app(deployed, seed=True)) as client:
         with sqlite3.connect(deployed) as conn:
-            assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [1, 2, 3]
+            assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == FRESH_VERSIONS
 
         created = client.post("/api/v1/auth/register", json={
             "handle": "reader", "display_name": "读者", "password": "a-long-enough-password",
@@ -83,14 +91,26 @@ def test_a_reader_registers_confirms_and_publishes(deployed, links):
         assert created.status_code == 201, created.text
         assert created.json()["email"] == "reader@example.com"
         assert created.json()["email_verified"] is False
+        # The account is real and signed in, and the server says plainly that it may not publish
+        # yet - which is the answer the frontend renders instead of working it out for itself.
+        assert created.json()["account_state"] == "verification-pending"
+        assert created.json()["capabilities"]["can_publish_route"] is False
+        assert created.json()["capabilities"]["can_like"] is True
         assert len(links.tokens) == 1
 
         # Reading never waits for confirmation, and publishing does.
         assert client.get("/api/v1/stories").status_code == 200
         assert client.get("/api/v1/nodes/ask-stay").status_code == 200
-        blocked = client.post("/api/v1/stories/last-train/nodes", json=BRANCH)
+        with sqlite3.connect(deployed) as conn:
+            nodes_before = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+        blocked = client.post("/api/v1/stories/last-train/nodes", json=BRANCH, headers={"Idempotency-Key": KEY})
         assert blocked.status_code == 403
         assert blocked.json()["code"] == "EMAIL_NOT_VERIFIED"
+        with sqlite3.connect(deployed) as conn:
+            # A refusal is about permission and nothing else: no node, and no key spent, because
+            # the reader is about to send this exact request again.
+            assert conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] == nodes_before
+            assert conn.execute("SELECT COUNT(*) FROM publish_requests").fetchone()[0] == 0
 
         # A resend answers a stranger and a reader identically, and issues a fresh link.
         assert client.post("/api/v1/auth/request-verify-token", json={"email": "nobody@example.com"}).status_code == 202
@@ -110,7 +130,11 @@ def test_a_reader_registers_confirms_and_publishes(deployed, links):
         assert client.post("/api/v1/auth/verify", json={"token": stale}).status_code == 400
 
         assert client.get("/api/v1/auth/me").json()["email_verified"] is True
-        assert client.post("/api/v1/stories/last-train/nodes", json=BRANCH).status_code == 201
+        assert client.get("/api/v1/auth/me").json()["account_state"] == "active"
+        assert client.get("/api/v1/auth/me").json()["capabilities"]["can_publish_route"] is True
+        # And the very request that was refused above now goes through, under the same key: the
+        # composer keeps one key per payload, so the retry after confirming is that same attempt.
+        assert client.post("/api/v1/stories/last-train/nodes", json=BRANCH, headers={"Idempotency-Key": KEY}).status_code == 201
 
         with sqlite3.connect(deployed) as conn:
             rows = conn.execute("SELECT token_hash, used_at FROM email_tokens ORDER BY created_at").fetchall()
@@ -118,6 +142,44 @@ def test_a_reader_registers_confirms_and_publishes(deployed, links):
             # Only hashes are stored, and both links are closed.
             assert all(token not in {row[0] for row in rows} for token in links.tokens)
             assert all(row[1] is not None for row in rows)
+
+
+def test_an_interrupted_publish_is_completed_after_confirming_in_another_client(deployed, links):
+    """The acceptance path of docs/account-flow-v0.10.md section 22, at deployment level.
+
+    Two application instances over one database, because that is what "the link was opened in the
+    mail client" actually is: a different client, with no session of its own, meeting the same
+    data. What the reader's tab carries across the interruption is the draft and the key, so the
+    key is what this test carries.
+    """
+    with TestClient(create_app(deployed, seed=True)) as reader:
+        registered = reader.post("/api/v1/auth/register", json={
+            "handle": "reader", "display_name": "读者", "password": "a-long-enough-password",
+            "email": "reader@example.com",
+        })
+        assert registered.status_code == 201, registered.text
+        refused = reader.post("/api/v1/stories/last-train/nodes", json=BRANCH, headers={"Idempotency-Key": KEY})
+        assert refused.status_code == 403
+
+        # The link is followed somewhere else entirely: another process, no session, same file.
+        with TestClient(create_app(deployed, seed=True)) as mail_client:
+            confirmed = mail_client.post("/api/v1/auth/verify", json={"token": links.tokens[-1]})
+            assert mail_client.get("/api/v1/auth/me").status_code == 401
+        assert confirmed.status_code == 200, confirmed.text
+
+        # The reader's tab asks again - which is what the cross-tab signal and the focus refresh
+        # exist for - and sends the request it was holding, under the key it already had.
+        assert reader.get("/api/v1/auth/me").json()["capabilities"]["can_publish_route"] is True
+        published = reader.post("/api/v1/stories/last-train/nodes", json=BRANCH, headers={"Idempotency-Key": KEY})
+        again = reader.post("/api/v1/stories/last-train/nodes", json=BRANCH, headers={"Idempotency-Key": KEY})
+
+    assert published.status_code == 201, published.text
+    assert again.json()["id"] == published.json()["id"]
+
+    with sqlite3.connect(deployed) as conn:
+        # One route and one key, however many times the tab retried.
+        assert conn.execute("SELECT COUNT(*) FROM nodes WHERE title = ?", (BRANCH["title"],)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM publish_requests").fetchone()[0] == 1
 
 
 def test_a_v05_database_becomes_a_working_installation(deployed, links):
@@ -138,7 +200,7 @@ def test_a_v05_database_becomes_a_working_installation(deployed, links):
     with TestClient(create_app(deployed, seed=False)) as client:
         with sqlite3.connect(deployed) as conn:
             # The baseline is skipped, so the history starts at 2 rather than claiming it ran.
-            assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [2, 3]
+            assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == UPGRADED_VERSIONS
             assert conn.execute("SELECT email, email_verified_at, bio FROM users WHERE id='legacy-owner'").fetchone() == (None, None, "Existing biography")
             assert conn.execute("SELECT body, base_likes, branch_root_node_id FROM nodes WHERE id='legacy-root'").fetchone() == ("Original content must survive.", 3, None)
         assert len(list(deployed.parent.glob("branchverse.db.backup-*.sqlite3"))) == 1
@@ -147,6 +209,13 @@ def test_a_v05_database_becomes_a_working_installation(deployed, links):
         signed_in = client.post("/api/v1/auth/login", json={"identifier": "legacy-owner", "password": LEGACY_PASSWORD})
         assert signed_in.status_code == 200, signed_in.text
         assert signed_in.json()["email"] is None and signed_in.json()["email_verified"] is False
+        # No address means nothing to confirm, so this account is not stranded by the gate: it is
+        # active rather than pending, and the capability agrees with the endpoint.
+        assert signed_in.json()["account_state"] == "active"
+        assert signed_in.json()["capabilities"]["can_publish_route"] is True
+        # The one capability that comes from a grant rather than from the account, and there is no
+        # grant table yet: false for everybody until the Creator slice lands.
+        assert signed_in.json()["capabilities"]["can_create_original_story"] is False
         # No address means nothing to confirm, so this account is not stranded by the gate.
         under_legacy = {**BRANCH, "parent_id": "legacy-root", "title": "继续"}
         assert client.post("/api/v1/stories/legacy-story/nodes", json=under_legacy).status_code == 201

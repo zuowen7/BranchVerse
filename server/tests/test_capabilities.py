@@ -183,3 +183,23 @@ def test_a_guest_asked_directly_can_do_nothing_at_all(site):
 
     assert account_state_for(None) == "guest"
     assert capabilities_for(None, app.state.settings) == dict.fromkeys(CAPABILITY_NAMES, False)
+
+
+def test_creating_an_original_story_is_not_gated_on_the_creator_capability_yet(site):
+    """A known gap, pinned rather than described.
+
+    `can_create_original_story` is false for everyone, because there is no grant table to read
+    until the Creator slice lands - while `POST /stories` is still open to any confirmed account.
+    The two close together in that slice (docs/creator-system-v0.11.md, Slice 1), and this test is
+    written to fail on the day they do, so the change cannot happen by accident and unremarked.
+    """
+    app, mailer = site()
+
+    with TestClient(app) as client:
+        register(client)
+        client.post("/api/v1/auth/verify", json={"token": mailer.token_for(ADDRESS)})
+        created = client.post("/api/v1/stories", json=NEW_STORY)
+        me = client.get("/api/v1/auth/me").json()
+
+    assert me["capabilities"]["can_create_original_story"] is False
+    assert created.status_code == 201, created.text

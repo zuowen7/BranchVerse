@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useCommunity, type Dependencies } from './useCommunity'
 import { ApiError } from '../communityApi'
-import type { AuthSignalReason } from '../authSignals'
+import { AUTH_SIGNAL_KEY, type AuthSignalReason } from '../authSignals'
 import type { SavedDraft } from '../draftStorage'
 import { createQueuedPublication, type Outbox } from '../domain/outbox'
 import type { StoryDataSource } from '../domain/dataSource'
@@ -30,7 +30,14 @@ function queuedRoute(accountId: string, key: string) {
 
 function setup(
   loggedIn = false,
-  options: { queued?: Outbox; health?: () => Promise<boolean>; draft?: SavedDraft | null; pending?: PendingAction | null } = {},
+  options: {
+    queued?: Outbox
+    health?: () => Promise<boolean>
+    draft?: SavedDraft | null
+    pending?: PendingAction | null
+    /** Leave the browser's own storage and signals in place instead of substituting them. */
+    browser?: boolean
+  } = {},
 ) {
   const all = new Map([root, child, published].map(node => [node.id, node]))
   const source = {
@@ -74,7 +81,8 @@ function setup(
   }
   const app = useCommunity({
     source, auth, health: options.health ?? (async () => true), newKey: () => `key-${++key}`,
-    outbox: outboxStore, drafts, pending, authSignals, now: fixedNow,
+    outbox: outboxStore, now: fixedNow,
+    ...(options.browser ? {} : { drafts, pending, authSignals }),
   })
   return {
     app, source, auth, drafts, pending, authSignals,
@@ -202,6 +210,94 @@ describe('recovering from an interruption', () => {
 
     expect(test.drafts.clear).toHaveBeenCalled()
     expect(test.savedDraft()).toBeNull()
+  })
+})
+
+describe('with the real browser storage', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+    localStorage.clear()
+  })
+
+  async function browserReading(loggedIn = false) {
+    const test = setup(loggedIn, { browser: true })
+    await test.app.bootstrap()
+    await test.app.openStory(story)
+    await test.app.visit(child)
+    return test
+  }
+
+  const waiting: CreatorProfile = {
+    ...account, email: 'reader@example.com', emailVerified: false,
+    accountState: 'verification-pending',
+    capabilities: { can_like: true, can_publish_route: false, can_derive_story: false, can_create_original_story: false },
+  }
+
+  /** A guest writes, presses publish, and registers rather than signing in. */
+  async function interrupted() {
+    const test = await browserReading()
+    test.auth.register.mockResolvedValue(waiting)
+    test.app.openComposer()
+    fillDraft(test.app)
+    await test.app.publishBranch()
+    test.app.authView.value = 'register'
+    Object.assign(test.app.authDraft, { handle: 'reader', password: 'a-long-password' })
+    await test.app.submitAuth()
+    return test
+  }
+
+  it('leaves the draft and the request in the browser, not only in memory', async () => {
+    const test = await interrupted()
+
+    expect(test.app.authView.value).toBe('verify-email')
+    expect(JSON.parse(sessionStorage.getItem('branchverse:composer:draft:v1')!)).toMatchObject({
+      storyId: 'world', nodeId: 'child', title: 'New route', body: 'A new ending',
+    })
+    expect(JSON.parse(sessionStorage.getItem('branchverse:pending-action:v1')!)).toEqual({ type: 'publish' })
+    // And nothing landed in the storage that outlives the tab.
+    expect(localStorage.getItem('branchverse:pending-action:v1')).toBeNull()
+  })
+
+  it('picks both of them up again in a second instance, which is what a reload is', async () => {
+    await interrupted()
+
+    const reloaded = setup(false, { browser: true })
+    await reloaded.app.bootstrap('?story=world&node=child')
+
+    expect(reloaded.app.composerOpen.value).toBe(true)
+    expect(reloaded.app.draft.body).toBe('A new ending')
+    expect(reloaded.app.draft.choiceLabel).toBe('Continue')
+    expect(reloaded.app.pendingAction.value).toEqual({ type: 'publish' })
+  })
+
+  it('releases the held route when the other tab really announces it, exactly once', async () => {
+    const test = await interrupted()
+    test.auth.me.mockResolvedValue(account)
+
+    // A real storage event: what a browser without BroadcastChannel delivers, and what this suite
+    // can deliver through the same code path the app listens on.
+    window.dispatchEvent(new StorageEvent('storage', { key: AUTH_SIGNAL_KEY }))
+    await vi.waitFor(() => expect(test.source.publish).toHaveBeenCalledTimes(1))
+
+    expect(sessionStorage.getItem('branchverse:pending-action:v1')).toBeNull()
+    expect(test.app.authOpen.value).toBe(false)
+
+    // A second announcement finds nothing to release, in memory or in the browser.
+    window.dispatchEvent(new StorageEvent('storage', { key: AUTH_SIGNAL_KEY }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(test.source.publish).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the server on focus while waiting, which is how another device is noticed', async () => {
+    const test = await interrupted()
+    const asked = test.auth.me.mock.calls.length
+    test.auth.me.mockResolvedValue(account)
+
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(test.source.publish).toHaveBeenCalledTimes(1))
+
+    expect(test.auth.me.mock.calls.length).toBe(asked + 1)
+    expect(test.app.accountState.value).toBe('active')
   })
 })
 
