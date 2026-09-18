@@ -587,6 +587,7 @@ closed
 
 open：
 
+- 只对 `status=published + visibility=public + moderation_state=active` 的 Story 生效；
 - Reader 出现“开启另一个世界”；
 - Active Member 可以 derive Variant Story。
 
@@ -596,6 +597,16 @@ closed：
 - API 直接拒绝 derive。
 
 这两个开关必须独立。
+
+### 避免 visibility escalation
+
+v0.11 不允许从 unlisted/private Story 创建公开 Variant。最简单的首版规则是：
+
+> **Variant derivation 只对 public Story 开放。**
+
+这样不会因为某个用户拿到 unlisted 链接，衍生一个 public Variant，反向泄漏原 Story 的存在、标题或来源剧情。
+
+以后若确实需要私有世界之间的派生，再单独设计 visibility inheritance/ceiling。
 
 例如：
 
@@ -971,9 +982,12 @@ POST /api/v1/stories/{source_story_id}/derive
 active verified Member
 AND can_derive_story
 AND source Story.status = published
+AND source Story.visibility = public
+AND source Story.moderation_state = active
 AND source Story.derivation_policy = open
-AND source node 对当前用户可见
+AND source node moderation_state = active
 AND source node belongs to source Story
+AND source content derivation eligibility passes
 ~~~
 
 创建后：
