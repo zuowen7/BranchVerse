@@ -360,7 +360,8 @@ Reader 必须优先于创作后台。
 [ 十年后再见 ]
   @作者 · 416 阅读
 
-+ 我想写另一个发展
++ 从这里续写
+  开启另一个世界
 ~~~
 
 移动端：
@@ -538,13 +539,15 @@ Reader 永远允许匿名阅读。
 点赞
 从这里续写
 发布续写
+开启另一个世界
 ~~~
 
 其中建议：
 
 - 点赞：有 session 即可；
-- 发布：必须 active / verified；
-- 创建顶层 Story：v0.11 暂不开放给普通用户。
+- 发布 community route：必须 active / verified；
+- 从现有路线开启 Variant Story：active / verified Member 即可，但源 Story 必须允许衍生；
+- 从零创建 Original Story：只有 Creator。
 
 关键体验：
 
@@ -561,36 +564,54 @@ Reader 永远允许匿名阅读。
 
 ---
 
-# 9. 顶层 Story 由 Creator 创建
+# 9. Story 有两种创建方式：Original 与 Variant
 
-v0.11 不允许所有普通账号直接创建顶层 Story，但这不是永久关闭创作入口，而是把两类创作能力正式分开：
+v0.11 不允许普通账号凭空创建 Original Story，但允许所有 active Member 从允许衍生的剧情节点创建独立 Variant Story。
 
 ~~~text
 Member
-→ 从已有剧情节点“从这里续写”
-→ community route
+├─ 当前 Story 内“从这里续写”
+│   └─ community route
+│
+└─ “从这里开启另一个世界”
+    └─ Variant Story
+         ├─ own Canon
+         └─ own community routes
 
 Creator
-→ 创建新的 Story / 故事世界
-→ 维护官方 Canon
-→ 控制是否开放社区续写
+└─ “创建原创故事”
+    └─ Original Story
 ~~~
 
-Creator 第一阶段采用邀请 / 人工授予资格，验证真实创作者流程后再开放轻量申请。
+因此 Creator 的特权不是“拥有 Story”，而是：
 
-Story 当前直接承担“故事世界 / 宇宙的最小单位”，暂时不新增 Universe 表。只有未来出现“同一世界观下面包含多部独立 Story”的真实需求时，再在 Story 上方抽象 Universe。
+> **可以从零创建 Original Story。**
 
-Creator 权限、Story draft/published/archived 生命周期、创作中心、申请流程、branch policy、数据库迁移、API 和测试的完整设计见：
+普通 Member 从已有世界衍生 Variant 后，同样成为新 Story owner，并可以维护那个变体世界自己的 Canon。
+
+系统由两张互相嵌套的图构成：
+
+~~~text
+Story Derivation Graph
++
+Node Narrative Graph
+~~~
+
+Reader 对用户展示两个不同动作：
+
+~~~text
+[从这里续写]
+→ 仍在当前世界
+
+[开启另一个世界]
+→ 创建独立 Variant Story
+~~~
+
+产品 UI 不使用 fork 术语。
+
+Story 当前仍承担“故事世界 / 宇宙的最小单位”，暂不新增 Universe 表。完整的 Story provenance、derivation policy、权限、Studio、API、数据库迁移和测试见：
 
 > [Creator / Story World 子系统规划](creator-system-v0.11.md)
-
-因此普通 Reader 的核心测试仍然保持纯净：
-
-> 用户会不会从已有故事的具体节点产生二创冲动。
-
-同时 Creator 侧新增另一条独立验证链：
-
-> Creator 能不能创建一个世界，并让其他用户真正进入、选择、续写。
 
 ---
 
