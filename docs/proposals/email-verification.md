@@ -306,6 +306,15 @@ locked out the audience it was meant to protect.
    initialized at page load as the vendor requires.
 5. **Deployment.** Resend settings in `.env.example`, the deploy checklist, and the SPF/DKIM
    records the sending domain needs — without those, the mail arrives in spam and the feature
-   is indistinguishable from broken. **Partly done**: the settings are documented and validated
-   at startup, the SPF/DKIM checklist is not written.
-6. **Honeypot.** One hidden input, one comparison, after the above works. **Open.**
+   is indistinguishable from broken. **Done**: `docs/deploy-checklist.md` step 3.5.
+6. **Honeypot.** One hidden input, one comparison, after the above works. **Done**, and it runs
+   before the provider check, so a trapped submission never spends a verification the provider
+   meters. It is silent to the caller on purpose: the refusal is worded and coded exactly like a
+   failed provider check, so a script cannot learn which field gave it away. The difference
+   lives in the log.
+7. **Account deletion.** Not on the original list, and it should have been: collecting an address
+   creates an obligation to be able to remove it. `python -m scripts.delete_account <handle>`
+   removes the address, the password, every session, every confirmation link and every like, and
+   *anonymises* the routes rather than deleting them — other people's routes branch from those
+   nodes, so removing them would break stories that are not the deleted person's. See
+   `PRIVACY.md`.
