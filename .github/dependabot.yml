@@ -1,0 +1,41 @@
+# Keeps the pins honest. Digest-pinned base images and exact dependency pins stop drift,
+# but they also stop security rebuilds from arriving on their own. This opens one small PR
+# instead of letting the pinned versions rot silently.
+#
+# The github-actions entry is the one that would have caught the Node 20 deprecation and
+# the ubuntu-latest migration before they turned into annotations on every run.
+
+version: 2
+
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: pip
+    directory: /server
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: ci

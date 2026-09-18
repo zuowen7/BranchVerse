@@ -1,7 +1,12 @@
 # One image, one process: uvicorn serves the built frontend and /api under a single origin.
 # Multi-stage so the Node toolchain never ships in the runtime image.
+#
+# Base images are pinned by digest. A floating tag silently re-resolves whenever upstream
+# rebuilds it, so the exact image this repository was verified against would drift with no
+# commit to show for it. Bump the digest and the comment together, then let CI rebuild.
 
-FROM node:22-alpine AS web
+# node:22-alpine - Node 22 on Alpine 3.24. Resolved 2026-09-18.
+FROM node:22-alpine@sha256:b6f26b36c8ff49624cfdac716b8ea1138d606df02586a77d364bb5536a634f85 AS web
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -11,7 +16,8 @@ COPY . .
 RUN npm run build
 
 
-FROM python:3.12-slim AS runtime
+# python:3.12-slim - Python 3.12 on Debian trixie-slim. Resolved 2026-09-18.
+FROM python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS runtime
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     BRANCHVERSE_DB_PATH=/app/data/branchverse.db \

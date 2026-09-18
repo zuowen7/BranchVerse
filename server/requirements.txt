@@ -1,5 +1,13 @@
-fastapi>=0.115,<1.0
-uvicorn[standard]>=0.30,<1.0
-httpx>=0.27,<1.0
-pytest>=8,<9
-argon2-cffi>=23,<26
+# Pinned exactly. The Docker image, CI and local development must resolve to the same
+# versions, otherwise "it passed" says nothing about what ships. Bump deliberately, then
+# re-run the API tests.
+#
+# Only direct dependencies are pinned here. Transitive versions still float inside the
+# ranges these releases declare. A full lock cannot be produced on Windows: uvicorn[standard]
+# pulls uvloop and httptools on Linux and not at all here, so a Windows freeze would both
+# omit them and add packages the image never uses.
+fastapi==0.141.1
+uvicorn[standard]==0.53.0
+httpx==0.28.1
+pytest==8.4.2
+argon2-cffi==25.1.0
