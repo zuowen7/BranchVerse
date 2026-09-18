@@ -1,4 +1,4 @@
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { apiStorySource, communityAuth } from '../adapters/apiStorySource'
 import { ApiError, checkCommunityApi, type BotCheckAnswer } from '../communityApi'
 import type { PublishRoute, StoryDataSource, StoryLineage } from '../domain/dataSource'
@@ -7,7 +7,7 @@ import {
   readyFor, recordAttempt, removePublication, revivePublication, type Outbox,
 } from '../domain/outbox'
 import { loadOutbox, saveOutbox } from '../outboxStorage'
-import type { CreatorProfile, RankingMode, StoryMeta, StoryNode } from '../types'
+import type { Capabilities, CreatorProfile, RankingMode, StoryMeta, StoryNode } from '../types'
 import { createBotCheck } from './useBotCheck'
 import { useComposer } from './useComposer'
 import { useReader } from './useReader'
@@ -49,6 +49,14 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   }
   const reader = useReader()
   const user = ref<CreatorProfile | null>(null)
+  // What the server says this account may do, and which state it is in. Nothing below is worked
+  // out from `emailVerified`: that one boolean answers "is the address confirmed", while
+  // permissions are a rule that has already outgrown it, and a second copy of a rule is a copy
+  // that goes stale without saying so. A guest gets the empty set rather than a guess.
+  const accountState = computed(() => user.value?.accountState ?? 'guest')
+  const capabilities = computed<Capabilities>(() => user.value?.capabilities ?? {
+    can_like: false, can_publish_route: false, can_derive_story: false, can_create_original_story: false,
+  })
   const online = ref(false)
   const busy = ref(true)
   const navigating = ref(false)
@@ -505,7 +513,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   }
 
   return {
-    user, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
+    user, accountState, capabilities, online, busy, navigating, publishing, liking, authBusy, authOpen, authMode, authError, authDraft,
     botCheck, verifyNotice, verifying, resendState,
     message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
     draft, pendingAction, currentId: reader.currentId, path: reader.path,

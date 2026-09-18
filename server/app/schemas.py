@@ -8,6 +8,9 @@ RouteKind = Literal["canon", "community", "personal"]
 Visibility = Literal["public", "unlisted", "private"]
 EventType = Literal["play", "complete", "branch_open"]
 RankingMode = Literal["hot", "newest", "canon"]
+# The account's own state, as opposed to what it may do. `guest` is what a request with no session
+# is, and no route returns it as an account - the account routes answer 401 instead.
+AccountState = Literal["guest", "verification-pending", "active"]
 
 # A handle is a login credential and a label people read as `@handle`, so it is a whitelist rather
 # than a blacklist. Each entry earns its place:
@@ -79,6 +82,12 @@ class UserOut(UserUpsert):
     # it would have to parse, and never has to know what "confirmed" is stored as.
     email: str | None = None
     email_verified: bool = False
+    # Which state the account is in, and what that state permits. Both are the server's answer and
+    # not a client's inference - see app/services/capabilities.py for why that distinction is the
+    # point rather than a convenience. Required, so a route that forgot to fill them fails here
+    # instead of shipping a response the frontend has to guess about.
+    account_state: AccountState
+    capabilities: dict[str, bool]
     created_at: str
     updated_at: str
 

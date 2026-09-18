@@ -1,6 +1,23 @@
 export type RouteKind = 'canon' | 'community' | 'personal'
 export type RankingMode = 'hot' | 'newest' | 'canon'
 
+/** The account's own state, as opposed to what it may do. `guest` is a request with no session. */
+export type AccountState = 'guest' | 'verification-pending' | 'active'
+
+/**
+ * What the server says this account may do.
+ *
+ * Sent rather than worked out here: which actions a confirmation, a role or a suspension gates is
+ * a server rule, and a client that recomputed it would hold a copy that goes stale silently. The
+ * names are the wire's, not camelCased, for the same reason - they are a contract, not a detail.
+ */
+export interface Capabilities {
+  can_like: boolean
+  can_publish_route: boolean
+  can_derive_story: boolean
+  can_create_original_story: boolean
+}
+
 export interface CreatorProfile {
   id: string
   handle: string
@@ -11,6 +28,9 @@ export interface CreatorProfile {
   email?: string | null
   /** Whether publishing is allowed yet. False for an account waiting on a confirmation link. */
   emailVerified?: boolean
+  /** Absent on the local-first profile, which has no server behind it to ask. */
+  accountState?: AccountState
+  capabilities?: Capabilities
 }
 
 export interface BranchProvenance {

@@ -1,3 +1,5 @@
+import type { AccountState, Capabilities } from './types'
+
 const DEFAULT_API_BASE = '/api/v1'
 
 export const communityApiBase = (import.meta.env.VITE_BRANCHVERSE_API_URL || DEFAULT_API_BASE).replace(/\/$/, '')
@@ -50,6 +52,8 @@ export interface CommunityUser {
   bio: string
   email: string | null
   email_verified: boolean
+  account_state: AccountState
+  capabilities: Capabilities
   created_at: string
   updated_at: string
 }

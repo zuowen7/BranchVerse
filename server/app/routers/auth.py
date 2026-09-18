@@ -9,6 +9,7 @@ from ..client_ip import resolve_client_ip
 from ..errors import InvalidOperation, TooManyRequests
 from ..schemas import BotCheckIn, LoginIn, RegisterIn, RequestVerifyTokenIn, UserOut, VerifyTokenIn
 from ..services.auth import SESSION_DAYS
+from ..services.capabilities import account_state_for, capabilities_for
 from .dependencies import current_user
 
 router = APIRouter(prefix="/api/v1/auth", tags=["accounts"])
@@ -100,14 +101,24 @@ def set_session_cookie(request: Request, response: Response, token: str) -> None
     )
 
 
-def _user_out(user: dict) -> dict:
+def _user_out(user: dict, settings) -> dict:
     """One shape for every route that returns an account.
 
     `email_verified_at` is reduced to a boolean here rather than sent: it is an implementation
     detail, and a client that had to compare timestamps would be the one deciding what
     "confirmed" means.
+
+    The state and the capabilities are added for the same reason from the other direction: what
+    this account may do is policy, and a client that recomputed it from the two fields above would
+    be the one holding the rule - and would be wrong the first time the rule grew a case. See
+    app/services/capabilities.py.
     """
-    return {**user, "email_verified": user.get("email_verified_at") is not None}
+    return {
+        **user,
+        "email_verified": user.get("email_verified_at") is not None,
+        "account_state": account_state_for(user),
+        "capabilities": capabilities_for(user, settings),
+    }
 
 
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -134,7 +145,7 @@ def register(payload: RegisterIn, request: Request, response: Response) -> dict:
             issued = request.app.state.verification.issue(conn, user["id"], user["email"])
         request.app.state.verification.send(user["email"], issued, context="registration")
     set_session_cookie(request, response, token)
-    return _user_out(user)
+    return _user_out(user, request.app.state.settings)
 
 
 @router.post("/login", response_model=UserOut)
@@ -142,7 +153,7 @@ def login(payload: LoginIn, request: Request, response: Response) -> dict:
     _enforce_rate_limit(request, "login")
     user, token = request.app.state.auth.login(payload.identifier, payload.password)
     set_session_cookie(request, response, token)
-    return _user_out(user)
+    return _user_out(user, request.app.state.settings)
 
 
 @router.post("/request-verify-token", status_code=status.HTTP_202_ACCEPTED)
@@ -173,7 +184,7 @@ def request_verify_token(payload: RequestVerifyTokenIn, request: Request) -> Res
 @router.post("/verify", response_model=UserOut)
 def verify(payload: VerifyTokenIn, request: Request) -> dict:
     _enforce_rate_limit(request, "verify")
-    return _user_out(request.app.state.verification.verify(payload.token))
+    return _user_out(request.app.state.verification.verify(payload.token), request.app.state.settings)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -185,5 +196,5 @@ def logout(request: Request, response: Response) -> Response:
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: dict = Depends(current_user)) -> dict:
-    return _user_out(user)
+def me(request: Request, user: dict = Depends(current_user)) -> dict:
+    return _user_out(user, request.app.state.settings)

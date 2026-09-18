@@ -113,6 +113,31 @@ describe('community reader and auth continuation', () => {
     expect(auth.login).toHaveBeenCalledWith({ identifier: 'reader@example.com', password: 'a-long-password' })
   })
 
+  it('reports the state and capabilities the server sent, not one worked out from the address', async () => {
+    const test = setup(false)
+    test.auth.me.mockResolvedValue({
+      ...account, email: 'reader@example.com', emailVerified: false,
+      accountState: 'verification-pending',
+      capabilities: { can_like: true, can_publish_route: false, can_derive_story: false, can_create_original_story: false },
+    })
+
+    await test.app.bootstrap()
+
+    expect(test.app.accountState.value).toBe('verification-pending')
+    expect(test.app.capabilities.value).toEqual({
+      can_like: true, can_publish_route: false, can_derive_story: false, can_create_original_story: false,
+    })
+  })
+
+  it('gives a guest the empty capability set rather than a guess about one', async () => {
+    const test = setup(false)
+
+    await test.app.bootstrap()
+
+    expect(test.app.accountState.value).toBe('guest')
+    expect(Object.values(test.app.capabilities.value).some(Boolean)).toBe(false)
+  })
+
   it('registers and opens the requested composer at the same reading position', async () => {
     const { app, auth } = await reading()
     app.openComposer()

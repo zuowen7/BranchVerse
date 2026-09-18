@@ -32,6 +32,7 @@ function accountFromApi(user: CommunityUser): CreatorProfile {
   return {
     id: user.id, handle: user.handle, displayName: user.display_name, bio: user.bio,
     joinedAt: user.created_at, email: user.email, emailVerified: user.email_verified,
+    accountState: user.account_state, capabilities: user.capabilities,
   }
 }
 
