@@ -270,6 +270,7 @@ v0.11 还没有完整 revision system，因此：
 
 ~~~text
 creator_grants
+  id
   user_id
   granted_at
   granted_by
@@ -665,18 +666,25 @@ Story owner 的 derivation_policy 不能单独代表 community author 的授权�
 
 ~~~sql
 CREATE TABLE creator_grants (
-    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     granted_at TEXT NOT NULL,
     granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     revoked_at TEXT,
     note TEXT NOT NULL DEFAULT ''
 );
+
+CREATE UNIQUE INDEX one_active_creator_grant_per_user
+ON creator_grants(user_id)
+WHERE revoked_at IS NULL;
 ~~~
 
 第一阶段只有 CLI 时：
 
 - granted_by 可为 NULL；
-- note 可记录 invite / manual。
+- note 可记录 invite / manual；
+- revoke 不覆盖旧 grant 历史；
+- 重新授予时新增 row，partial unique index 保证同时最多一个 active grant。
 
 ## 8.2 creator_applications
 
