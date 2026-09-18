@@ -9,11 +9,68 @@ Visibility = Literal["public", "unlisted", "private"]
 EventType = Literal["play", "complete", "branch_open"]
 RankingMode = Literal["hot", "newest", "canon"]
 
+# A handle is a login credential and a label people read as `@handle`, so it is a whitelist rather
+# than a blacklist. Each entry earns its place:
+#
+#   Latin, digits          every account that already exists, and everything a Latin keyboard types
+#   CJK ideographs         so a reader of this product can register as 槐序 rather than being forced
+#                          to transliterate. This is a Chinese-language product; requiring a Latin
+#                          handle was a defect, not a decision
+#   `_ . -`                the three symbols the original rule allowed
+#
+# What is left out, and why it is left out rather than merely unlisted:
+#
+#   Cyrillic, Greek, Latin extended   `@lеo` with a Cyrillic е is a different account that renders
+#                                     identically to `@leo`, which puts impersonation a copy and
+#                                     paste away. Nothing is lost by leaving them out: they are not
+#                                     what this audience types
+#   Roman numerals, fullwidth Latin   `ⅼeo` and `ｌｅｏ` are two more ways to draw `leo`
+#   bidi and zero-width characters    An invisible U+202E reorders what follows it, so a handle
+#                                     containing one renders as text it is not
+#
+# The ranges are written out rather than left to `\w`, which in Python matches *every* Unicode
+# letter and digit - the first version of this used it and accepted Cyrillic, Greek and fullwidth
+# Latin, which is precisely the set the rule exists to refuse. The tests named those cases.
+_ALLOWED_RANGES = (
+    (0x0030, 0x0039),  # 0-9
+    (0x0041, 0x005A),  # A-Z
+    (0x0061, 0x007A),  # a-z
+    (0x4E00, 0x9FFF),  # CJK Unified Ideographs
+    (0x3400, 0x4DBF),  # CJK Extension A
+    (0xF900, 0xFAFF),  # CJK Compatibility Ideographs
+)
+_ALLOWED_SYMBOLS = "_.-"
+
+
+def _is_allowed(character: str) -> bool:
+    if character in _ALLOWED_SYMBOLS:
+        return True
+    point = ord(character)
+    return any(low <= point <= high for low, high in _ALLOWED_RANGES)
+
+
+def normalise_handle(value: str) -> str:
+    """Trim a handle, and refuse one containing a character that could be used to mislead."""
+    if not isinstance(value, str):
+        return value
+    handle = value.strip()
+    for character in handle:
+        if not _is_allowed(character):
+            raise ValueError(
+                f"Handle 不能包含字符 {character!r}。"
+                "只接受中文、英文字母、数字，以及 _ . - "
+                "（西里尔字母、希腊字母、罗马数字、全角字母等与英文字母外观相同，"
+                "可以用于冒充他人，因此不接受）"
+            )
+    return handle
+
 
 class UserUpsert(BaseModel):
-    handle: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    handle: str = Field(min_length=2, max_length=32)
     display_name: str = Field(min_length=1, max_length=64)
     bio: str = Field(default="", max_length=280)
+
+    _check_handle = field_validator("handle")(normalise_handle)
 
 class UserOut(UserUpsert):
     id: str
@@ -80,8 +137,12 @@ class RequestVerifyTokenIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    handle: str = Field(min_length=2, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    handle: str = Field(min_length=2, max_length=32)
     password: str = Field(min_length=8, max_length=128)
+
+    # Same rule as registration: a handle that cannot be created must not be a shape login
+    # accepts, or the two would disagree about what an account name is.
+    _check_handle = field_validator("handle")(normalise_handle)
 
 
 class StoryCreate(BaseModel):
