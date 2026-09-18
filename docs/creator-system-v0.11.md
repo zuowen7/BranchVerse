@@ -894,6 +894,10 @@ PATCH /api/v1/stories/{story_id}/derivation-policy
 GET   /api/v1/stories/{story_id}/lineage
 ~~~
 
+CORS compatibility:
+
+当前 `main.py` 的 credentialed CORS allow_methods 没有 `PATCH`。如果继续支持显式跨-origin 前端，Studio mutation slice 必须把 PATCH 加入 allowlist 并补集成测试；同源生产不能掩盖这个兼容问题。
+
 语义：
 
 ~~~text
