@@ -279,7 +279,7 @@ onUnmounted(() => {
         <h2>{{ authMode === 'login' ? '登录社区' : '创建社区账号' }}</h2>
         <p>账号密码只用于确认你的作者身份。</p>
         <label>
-          {{ authMode === 'register' ? '用户名' : 'Handle' }}
+          用户名
           <input v-model="authDraft.handle" minlength="2" maxlength="32" required autocomplete="username" />
           <!-- Stated up front rather than revealed by a rejection, and it says what the name is
                used for: it is the login name *and* the name shown as @handle, so there is no

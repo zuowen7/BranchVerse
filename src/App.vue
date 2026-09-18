@@ -267,9 +267,23 @@ function toggleLike(node: StoryNode) {
 
 function saveProfile() {
   const displayName = profileDraft.displayName.trim()
-  const handle = profileDraft.handle.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_-]/g, '')
+  // The same rule the server applies to a handle: Chinese, Latin, digits and _ . - .
+  //
+  // This used to strip everything outside [a-zA-Z0-9_-], which silently deleted a Chinese name and
+  // then reported the field as empty - telling a reader their own name was blank.
+  //
+  // It now *refuses* rather than strips. Removing a character rewrites the name: a Cyrillic `lеo`
+  // cleaned to `lo` would quietly become some other account's name, which is the impersonation the
+  // server refuses those characters to prevent. A demo that disagreed with the server about what a
+  // name is would be worse than no demo.
+  const typed = profileDraft.handle.trim().replace(/^@/, '')
+  const handle = typed.replace(/[^\p{Script=Han}A-Za-z0-9_.-]/gu, '')
+  if (typed && handle !== typed) {
+    notify('用户名不能包含该字符：只接受中文、英文字母、数字，以及 _ . -')
+    return
+  }
   if (!displayName || !handle) {
-    notify('昵称和 handle 不能为空。')
+    notify('昵称和用户名不能为空；用户名可用中文、英文字母、数字，以及 _ . -')
     return
   }
   saved.profile.displayName = displayName
@@ -572,7 +586,7 @@ if (localStateWarning()) notify(localStateWarning())
           <div class="panel-head"><div><small>CREATOR IDENTITY</small><h2>本地创作者身份</h2></div><span>@{{ saved.profile.handle }}</span></div>
           <p class="panel-copy">以后接账号系统时，branch 的 authorId 和 provenance 可以直接映射到服务端用户。</p>
           <label><span>昵称</span><input v-model="profileDraft.displayName" maxlength="28" /></label>
-          <label><span>Handle</span><div class="handle-input"><i>@</i><input v-model="profileDraft.handle" maxlength="24" /></div></label>
+          <label><span>用户名</span><div class="handle-input"><i>@</i><input v-model="profileDraft.handle" maxlength="24" /></div></label>
           <label><span>简介</span><textarea v-model="profileDraft.bio" rows="3" maxlength="120"></textarea></label>
           <button class="primary" type="button" @click="saveProfile">保存身份</button>
           <div class="creator-stats">
