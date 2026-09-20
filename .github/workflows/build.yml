@@ -35,7 +35,9 @@ jobs:
       # and turn a green build red without a line changing, which is the same trap as any other
       # gate that was configured but never executed.
       - run: pip install ruff==0.16.5
-      - run: ruff check app tests
+      # `scripts` included with the application: a maintenance command is code that ships, and an
+      # unlinted one rots quietly until somebody runs it in an emergency.
+      - run: ruff check app tests scripts
         working-directory: server
       - run: PYTHONPATH=. pytest -q
         working-directory: server
