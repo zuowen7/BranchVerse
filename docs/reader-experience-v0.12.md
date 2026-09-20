@@ -754,14 +754,16 @@ variant_cta_from_map
 
 当这些事件开始承担漏斗/实验依据时，增加 client-generated `event_id` + 唯一约束/幂等语义，避免网络重试重复计数。
 
-> ⚠️ 两笔被漏掉的迁移成本，实现前必须先定方案：
+> ⚠️ 两笔曾被漏掉的迁移成本，一笔仍未解决：
 >
-> 1. `event_id` 是**真的新列 + 新唯一索引**。（v0.11 §16.2 说的"不必为 `from_node_id` 立即加数据库
->    字段"只针对那一个字段，不构成"events 表不加列"的总括主张，别误读成冲突已解决。）
-> 2. 本节新增的 9 个事件类型会撞上 `events.event_type` 的 CHECK 约束。SQLite 改不了 CHECK，只能走
->    12 步表重建。
+> 1. `event_id` 是**真的新列 + 新唯一索引**，实现前必须先定方案。（v0.11 §16.2 说的"不必为 `from_node_id`
+>    立即加数据库字段"只针对那一个字段，不构成"events 表不加列"的总括主张，别误读成冲突已解决。）
+> 2. ~~本节新增的 9 个事件类型会撞上 `events.event_type` 的 CHECK 约束~~ — **已解决**：该 CHECK 由
+>    migration 4 移除，枚举收归 `server/app/event_types.py` 单一持有。本节新增事件类型现在是
+>    在 `ClientEventType`（或 `ServerEventType`）里加一项，**不触发迁移**；服务端专属类型会自动被
+>    `test_a_client_cannot_report_any_server_only_event_type` 覆盖，无需补测试。
 >
-> 约束细节、已核实的减轻因素与 A/B 方案见 `text-platform-v0.11.md` §17.1.1。
+> 约束细节、决定性论据与重建的三个细节见 `text-platform-v0.11.md` §17.1.1。
 
 更保守的第一版不把完整搜索词写入长期 analytics；只记录 search_submit、query length、result count 等。
 

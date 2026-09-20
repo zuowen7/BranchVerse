@@ -40,7 +40,7 @@
 15. AGENTS.md 仍在指导 Agent 按“静态 JSON/localStorage MVP”工作，已经与仓库现状冲突；
 16. 本地旧产品与 server-backed 正式产品的维护责任没有彻底切开；
 17. 未来多模态、搜索服务、Postgres、AI provider 的扩展点应该保留，但不能提前实现；
-18. 规划把“继续用当前 events 表”当成零成本，但 `event_type` 的 CHECK 约束在 SQLite 里改不动，新增约 20 个事件类型需要 12 步表重建；
+18. 规划把“继续用当前 events 表”当成零成本，但 `event_type` 的 CHECK 约束在 SQLite 里改不动，新增约 20 个事件类型需要 12 步表重建；更要紧的是它坐在发布事务内部，过期一条就等于发布失败——**已解决**，见 §2.11；
 19. v0.11 与 v0.12 对 Reader 深链接规定了两种路径形态，先落地的那个会变成永久 redirect 契约；
 20. v0.10 §8.1 明写验证链接“不必改成单独路由”，v0.11 §3.1 却改成了 `/verify-email`、`/reset-password`，两边都没承认这个取代关系，也没规定已发出邮件的过渡窗口。
 
@@ -435,30 +435,46 @@ event_type TEXT NOT NULL CHECK (event_type IN ('play', 'complete', 'branch_open'
 ~~~
 
 SQLite 无法 ALTER 一条 CHECK 约束。v0.11 + v0.12 合计约 20 个新事件类型，意味着 **12 步表重建**
-（建新表 → 拷数据 → drop → rename），正是 `AGENTS.md` §7 警告的“不要写跑不起来的迁移伪代码”，
-与本报告 §2.4 是同一类约束。
+（建新表 → 拷数据 → drop → rename），与本报告 §2.4 是同一类约束，也正是 `AGENTS.md` §7 警告的
+“不要写跑不起来的迁移伪代码”。
 
-两个已核实的减轻因素：
+但比迁移成本更要紧的是**失败半径**：`StoryService.create_node` 在发布事务**内部**写它的
+`branch_publish` 事件，而 `test_publish_event_failure_rolls_back_node_and_retry_key` 证明 events 插入
+被拒时节点会一起回滚。所以一条忘了更新的 CHECK 不是“少一条埋点”，而是**发布路径整体失败**。
 
-- 没有任何表对 `events` 建外键，所以重建**不需要** `PRAGMA foreign_keys=OFF`。这一点必须核实，因为
-  现有迁移框架在 `BEGIN IMMEDIATE` **之前**就执行了 `PRAGMA foreign_keys = ON`，而该 pragma 在事务内
-  是 no-op —— 框架目前无法为单条迁移临时关闭它。
-- 现有 fresh-DB / upgraded-DB schema 一致性测试会兜住重建导致的漂移。
+*已解决*：采用方案 A。migration 4（`_event_type_check_removed`）重建 events 表去掉 CHECK，SCHEMA 同步，
+枚举收归新模块 `server/app/event_types.py` 单一持有；方案 B 被否，因为它把产品里改动最频繁的枚举变成
+每次改动都要付一次表重建的税，而漏付的代价落在发布路径上。重建有三个刻意的细节：
+
+- **不需要 `PRAGMA foreign_keys=OFF`**：没有任何表对 `events` 建外键，它永远只是子表。这一点必须核实，
+  因为现有迁移框架在 `BEGIN IMMEDIATE` **之前**就执行了 `PRAGMA foreign_keys = ON`，而该 pragma 在事务内
+  是 no-op —— 框架无法为单条迁移临时关闭它。
+- **恢复 `sqlite_sequence`**：AUTOINCREMENT 的意义是承诺 id 永不复用，而普通重建会把它悄悄降级成
+  `max(存活 id)`，删过行就更低。v0.12 §18 计划把 `event_id` 交给客户端做去重，复用 id 会是真问题。
+- **两个索引随表重建**：索引属于表，drop 表就一起没了。
+
+DB 层的拦截没有消失，而是移到了这张表唯一的 INSERT：`InteractionsRepository.insert_event` 遇到未知类型
+直接抛错。对拼写错误这比 CHECK 更早也更准——它在写下错别字的那次运行里失败，而不是在生产环境抛
+IntegrityError，更不是被存进去然后在所有读它的聚合里静默缺席。
+
+*本节此前的一处误判，一并更正*：这里和 v0.11 §17.1.1 原先把 `EventType` 缺 `branch_publish` 称为
+“既存脱节”（引 `code-audit-2026-09.md` §2.4-4）。**那不是脱节，是机制**：`EventType` 是客户端可写的集合，
+排除 `branch_publish` 正是阻止匿名请求自报发布成功、给自己加热 `hot_score` 的手段。真正的缺陷是另外三条
+——两个集合没有名字因而意图不可见、`services/stories.py` 用裸字符串写入、没有测试钉住“服务端专属”这个
+列表——三条都已修，其中列表那条按 `SERVER_EVENT_TYPES` 参数化，将来新增第二个服务端类型自动被覆盖。
+
+*仍未收口*：
+
+- `test_a_fresh_database_and_an_upgraded_one_end_up_identical` 比较的是 `PRAGMA table_info` 的列与
+  `PRAGMA index_list` 的索引，**两者都看不到 CHECK**，所以它兜不住这条约束的漂移。
+  `tests/test_event_types.py` 另行对 fresh 与 upgraded 两条路径断言 DDL 无 CHECK，并以“迁移前 fixture 的
+  DDL 里确实有 CHECK”作反证，防止断言空转。
+- 前端还有两份客户端枚举副本：`src/domain/dataSource.ts:27` 与 `src/communityApi.ts:211`。两份都正确地
+  不含 `branch_publish`，所以不是安全问题，但跨栈新增一个事件类型目前要改三处，合理的收口位置是
+  `src/types.ts`（依赖链最底层）。留给 v0.11 Phase 5。
 
 另外 v0.12 §18 要求的 client `event_id` + 唯一约束是**真的新列 + 新索引**，不属于“继续用现有表”能
 覆盖的范围。
-
-实现前必须二选一（两份规划文档均已标注，未替该 slice 决定）：
-
-~~~text
-A. 一次性放宽 CHECK，枚举由 schemas.py 的 EventType Literal 单一持有
-   → 此后新增事件类型不再触发迁移
-B. 保留 CHECK，每个里程碑批量重建一次表
-   → DB 层完整性最强，但 v0.11、v0.12 各背一次重建
-~~~
-
-无论选哪个，先修既存脱节：`schemas.py` 的 `EventType` 是 `Literal["play", "complete", "branch_open"]`，
-缺 `branch_publish`（DB CHECK 中有）。见 `code-audit-2026-09.md` §2.4-4。
 
 ## 2.12 Reader 深链接路径形态必须一次定死
 

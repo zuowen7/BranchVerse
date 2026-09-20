@@ -137,15 +137,19 @@
 2. ~~`NodeCreate` 字符集~~（2.4-2）— **已修**，见附录。
 3. **覆盖率继续往上推**：`src/components` 与 `CommunityApp.vue` 的交互路径偏薄（实测 74.24 / 79.51 / 69.23 / 74.24）。
 4. **引入变异测试（mutation testing）**：本仓库有罕见的守护测试文化，是落地它的最佳土壤——它能回答"改动让测试变红，到底是测试在守还是碰巧绿"。
-5. **`services/stories.py` 的 `branch_publish` 约定**（2.4-4）：仍未落测试，是个把隐含约定显性化的机会。
+5. ~~**`services/stories.py` 的 `branch_publish` 约定**（2.4-4）~~ — **已修**：新增 `server/app/event_types.py`
+   把“客户端可报”与“服务端专属”两个集合显式命名并派生出元组，`services/stories.py` 改用 `BRANCH_PUBLISH`
+   常量，`tests/test_event_types.py` 按 `SERVER_EVENT_TYPES` 参数化钉住“客户端不能自报服务端事件”这条约定
+   （新增第二个服务端类型时自动覆盖）。同一次改动移除了 `events.event_type` 的 CHECK 约束（migration 4），
+   理由见 `architecture-audit-2026-09-18.md` §2.11。
 
-> 附注：未进 issue tracker 的建议等于没提。第 3、5 条请开单并指定 owner，否则下一次审计会原样再出现一次。
+> 附注：未进 issue tracker 的建议等于没提。第 3 条请开单并指定 owner，否则下一次审计会原样再出现一次。
 
 ---
 
 ## 附录 · 合并后的验证与修正
 
-本报告写于一个**无法完成 `node_modules` 写入**的环境，所以 3.2 节"未在本机执行"记录的是当时的限制。这些限制在后续环境中不存在，于是报告里每一条都重新核过：**技术结论成立，但有三处细节需要修正，另有两条 P2 已从建议变成代码。**
+本报告写于一个**无法完成 `node_modules` 写入**的环境，所以 3.2 节"未在本机执行"记录的是当时的限制。这些限制在后续环境中不存在，于是报告里每一条都重新核过：**技术结论成立，但有三处细节需要修正，另有三条 P2 已从建议变成代码。**
 
 ### 已修正的错误
 
@@ -165,11 +169,19 @@
 
 **门禁第一次运行就产出了真东西**——这是"配置了"与"跑过了"之间的全部差别。
 
-### 两条 P2 已从建议变成代码
+### 三条 P2 已从建议变成代码
 
 **2.4-1 时序侧信道** — 已修。查无此账号时先对一条 `_DUMMY_HASH` 做一次 Argon2 校验再返回，使"handle 不存在"与"密码错误"的工作量一致。验证刻意**不用计时断言**（在 CI 上会 flaky，然后被删掉），而是断言 miss 路径确实执行了哈希；并且**先撤掉修复确认测试变红，再恢复确认变绿**。
 
 **2.4-2 `NodeCreate` 字符集** — 已修。`id` 与 `parent_id` 共用 `^[A-Za-z0-9][A-Za-z0-9_-]*$`，接受现有全部形态（种子 slug、`node-<12hex>`、`route_a`），拒绝 `../../etc/passwd`、空格、`/`、`.`、`@`、emoji。末尾短横线**故意允许**：它无需转义，为它设规则是在执行偏好而不是约束。
+
+**2.4-4 `branch_publish` 约定** — 已修，且比原建议走得更远。原建议是"提一个常量或一行注释"；实际做法是新增 `server/app/event_types.py`，把两个集合显式命名——`ClientEventType`（客户端可声称的）与 `ServerEventType`（只有服务端能确立的）——元组由 `get_args` 派生，因此**不存在第二份需要手工同步的列表**。`services/stories.py` 改用 `BRANCH_PUBLISH` 常量；`tests/test_event_types.py` 按 `SERVER_EVENT_TYPES` 参数化，将来新增第二个服务端专属类型会自动被"客户端不能自报"这条断言覆盖。
+
+同一次改动**移除了 `events.event_type` 的 CHECK 约束**（migration 4）。理由不是省一次迁移，而是失败半径：`create_node` 在发布事务内部写它的事件，而 `test_publish_event_failure_rolls_back_node_and_retry_key` 证明 events 插入被拒时节点一起回滚——一条忘了更新的 CHECK 等于发布路径整体失败，而 v0.11+v0.12 要新增约 20 个类型。拦截移到了这张表唯一的 INSERT（`insert_event`），对拼写错误比 CHECK 更早也更准。详见 `architecture-audit-2026-09-18.md` §2.11。
+
+> 更正一处传播出去的误读：v0.11 §17.1.1 与 audit §2.11 曾把本条转述为"`EventType` 缺 `branch_publish` 是既存脱节"。**本报告的原文没有这么说**（第 4 行写的是"当前一致、不是 bug"），而且那个说法是错的——排除 `branch_publish` 正是阻止匿名请求自报发布、给自己加热 `hot_score` 的机制。两处转述已更正。
+
+验证方式沿用 2.4-1 的做法：**先撤掉修复确认测试变红，再恢复确认变绿**，三次变异分别针对 `sqlite_sequence` 恢复、`insert_event` 守卫、migration 4 的注册。顺带发现两个守护盲区并已补上——`test_a_fresh_database_and_an_upgraded_one_end_up_identical` 比较的是列与索引，**看不到 CHECK**；而重建测试在迁移根本没跑时也会绿，因为不动的表同样保住了行和序列。本轮之后后端 **355 个测试**全绿、ruff 全绿。
 
 ### 一处报告没提、但按它自己的标准找出来的问题
 

@@ -85,12 +85,17 @@ CREATE TABLE IF NOT EXISTS reactions (
     PRIMARY KEY (user_id, node_id, kind)
 );
 
+-- event_type carries no CHECK on purpose. app/event_types.py owns the vocabulary and
+-- InteractionsRepository.insert_event - the only INSERT into this table - enforces it. A CHECK
+-- here would be a second copy that SQLite cannot extend without rebuilding the table, and it sat
+-- inside the publish transaction, so a stale one stopped publications rather than analytics.
+-- Migration 4 removes it from databases that already have it.
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
     node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
-    event_type TEXT NOT NULL CHECK (event_type IN ('play', 'complete', 'branch_open', 'branch_publish')),
+    event_type TEXT NOT NULL,
     session_id TEXT,
     created_at TEXT NOT NULL
 );
@@ -317,7 +322,64 @@ def _email_verification(conn: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS = ((1, _baseline), (2, _independent_routes), (3, _email_verification))
+def _event_type_check_removed(conn: sqlite3.Connection) -> None:
+    """Rebuild `events` once to drop `CHECK (event_type IN (...))`.
+
+    The CHECK was a second copy of a list that `app/event_types.py` now owns, and SQLite cannot
+    alter one - only rebuild the table around it. v0.11 Phase 5 and v0.12 together add roughly
+    twenty event types, so keeping it meant a twelve-step rebuild per milestone, and a milestone
+    that forgot its rebuild failed in production rather than in review.
+
+    What failed was not analytics. `create_node` writes its `branch_publish` event inside the
+    publish transaction, and `test_publish_event_failure_rolls_back_node_and_retry_key` proves a
+    refused events insert takes the node with it: a stale CHECK turned "someone added an event
+    type" into "nobody can publish". The vocabulary is enforced in
+    `InteractionsRepository.insert_event` instead - the only INSERT into this table - which
+    raises on an unknown type in the run that made the typo.
+
+    Three details of the rebuild are deliberate:
+
+    * `sqlite_sequence` is restored afterwards. AUTOINCREMENT exists to promise an id is never
+      reused, and a plain rebuild quietly downgrades that promise to max(surviving id), which is
+      lower once rows have been deleted.
+    * `PRAGMA foreign_keys` is left ON. The twelve-step procedure says to turn it off, but no
+      table holds a foreign key on `events` - it is only ever a child - so there is nothing to
+      cascade, and turning it off is not available here anyway: `initialize` enables the pragma
+      before `BEGIN IMMEDIATE`, and it is a no-op inside a transaction.
+    * A database whose `events` already carries no CHECK is left alone, so a fresh install - whose
+      baseline reads SCHEMA, which no longer has one - does not rebuild a table it just made.
+    """
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'events'").fetchone()
+    if row is None or "check" not in (row[0] or "").lower():
+        return
+    high_water = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone()
+    conn.execute("""
+        CREATE TABLE events_rebuilt (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+            story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+            node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+            event_type TEXT NOT NULL,
+            session_id TEXT,
+            created_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        INSERT INTO events_rebuilt(id, user_id, story_id, node_id, event_type, session_id, created_at)
+        SELECT id, user_id, story_id, node_id, event_type, session_id, created_at FROM events
+    """)
+    conn.execute("DROP TABLE events")
+    conn.execute("ALTER TABLE events_rebuilt RENAME TO events")
+    if high_water is not None:
+        # MAX rather than an assignment: the rebuild has already set seq to max(surviving id),
+        # which is the higher of the two for a table nothing was ever deleted from.
+        conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'events'", (high_water[0],))
+    # Indexes belong to the table they are on, so both go with it and both come back.
+    conn.execute("CREATE INDEX idx_events_node_type ON events(node_id, event_type)")
+    conn.execute("CREATE INDEX idx_events_story_type ON events(story_id, event_type)")
+
+
+MIGRATIONS = ((1, _baseline), (2, _independent_routes), (3, _email_verification), (4, _event_type_check_removed))
 
 
 def decode_story(row: sqlite3.Row) -> dict:

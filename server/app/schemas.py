@@ -4,9 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.event_types import ClientEventType
+
 RouteKind = Literal["canon", "community", "personal"]
 Visibility = Literal["public", "unlisted", "private"]
-EventType = Literal["play", "complete", "branch_open"]
 RankingMode = Literal["hot", "newest", "canon"]
 # The account's own state, as opposed to what it may do. `guest` is what a request with no session
 # is, and no route returns it as an account - the account routes answer 401 instead.
@@ -293,7 +294,10 @@ class NodeOut(BaseModel):
 class EventIn(BaseModel):
     story_id: str = Field(min_length=1, max_length=64)
     node_id: str | None = Field(default=None, max_length=100)
-    event_type: EventType
+    # ClientEventType, not EventType: the full vocabulary includes facts only the server may
+    # establish, and `branch_publish` feeds hot_score. Widening this field would let a caller
+    # report its own publication.
+    event_type: ClientEventType
     session_id: str | None = Field(default=None, max_length=120)
 
 

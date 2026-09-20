@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from ..clock import now_iso
 from ..errors import Conflict, Forbidden, InvalidOperation, NotFound
+from ..event_types import BRANCH_PUBLISH
 from ..repository import Repository
 from ..route_rules import created_timestamp, hot_score, provenance
 from ..schemas import NodeCreate, StoryCreate
@@ -184,7 +185,7 @@ class StoryService:
             **provenance(node_id, payload.kind, parent), "created_at": timestamp,
         }
         self.stories.insert_node(conn, node, timestamp)
-        self.repository.interactions.insert_event(conn, story_id, node_id, actor_id, "branch_publish", None, timestamp)
+        self.repository.interactions.insert_event(conn, story_id, node_id, actor_id, BRANCH_PUBLISH, None, timestamp)
         if key is not None:
             self.stories.insert_publish_request(conn, actor_id, key, payload_hash, node_id)
         return node_id

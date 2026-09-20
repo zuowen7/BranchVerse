@@ -1151,9 +1151,9 @@ branch_open
 
 继续使用 SQLite 的 events 表即可。
 
-### 17.1.1 ⚠️ 但 event_type 的 CHECK 约束改不动
+### 17.1.1 ✅ event_type 的 CHECK 约束已移除（Phase 5 的前置条件已解决）
 
-"继续用当前 events 表"不等于"零迁移"。`server/app/database.py` 里 events 表带一条：
+“继续用当前 events 表”不等于“零迁移”。events 表原先带一条：
 
 ~~~sql
 event_type TEXT NOT NULL CHECK (event_type IN ('play', 'complete', 'branch_open', 'branch_publish'))
@@ -1161,33 +1161,66 @@ event_type TEXT NOT NULL CHECK (event_type IN ('play', 'complete', 'branch_open'
 
 而 v0.11 + v0.12 规划要新增的事件类型合计约 20 个（`story_open`、`choice_select`、
 `draft_started`、`reader_mode_enter`、`map_open`、`search_submit`、`variant_story_created`……）。
+SQLite **不能** ALTER 一条 CHECK 约束，唯一路径是 12 步表重建（建新表 → 拷数据 → drop → rename）——
+即每个里程碑背一次重建，而漏掉的那次会在生产环境而不是 review 里失败。
 
-SQLite **不能** ALTER 一条 CHECK 约束，唯一路径是 12 步表重建（建新表 → 拷数据 → drop → rename）。
-这正是 `AGENTS.md` §7 警告的"不要写跑不起来的迁移伪代码"。本节原先只说"继续用 events 表即可"，
-低估了这笔成本。
+**方案 A 已实现**（migration 4，`_event_type_check_removed`）。决定性论据不是“少写迁移”，而是失败半径：
 
-两个已核实的减轻因素：
+> `StoryService.create_node` 在**发布事务内部**写它的 `branch_publish` 事件，而
+> `test_publish_event_failure_rolls_back_node_and_retry_key` 证明 events 插入被拒时节点会一起回滚。
+> 所以一条过期的 CHECK 不是“少一条埋点”，而是**“没人能发布”**。
 
-1. **没有任何表对 events 建外键**，所以重建不需要 `PRAGMA foreign_keys=OFF`。这一点很关键——
-   现有迁移框架在 `database.py` 里于 `BEGIN IMMEDIATE` **之前**就把 `foreign_keys=ON` 打开了，
-   而该 pragma 在事务内是 no-op，框架目前无法为单条迁移临时关掉它。
-2. 现有的 fresh-DB / upgraded-DB schema 一致性测试会兜住重建导致的 schema 漂移。
+方案 B（保留 CHECK、每里程碑重建）因此被否掉：它把产品里改动最频繁的枚举，变成每次改动都要付一次
+表重建的税，而漏付的代价落在发布路径上。
 
-**实现前必须先选定方案**（本文档不替这个 slice 决定）：
+重建里三个刻意的细节（详见 migration docstring）：
+
+1. **不需要 `PRAGMA foreign_keys=OFF`**：没有任何表对 `events` 建外键，它永远只是子表。这一点必须核实，
+   因为迁移框架在 `BEGIN IMMEDIATE` **之前**就打开了该 pragma，而它在事务内是 no-op，框架无法为单条
+   迁移临时关掉它。
+2. **恢复 `sqlite_sequence`**：AUTOINCREMENT 的意义是承诺 id 永不复用，而普通重建会把它悄悄降级成
+   `max(存活 id)`——删过行就更低。v0.12 §18 计划把 `event_id` 交给客户端做去重，复用 id 会是真问题。
+3. **两个索引随表重建**：`idx_events_node_type`、`idx_events_story_type`。索引属于表，drop 表就一起没了。
+
+> ⚠️ 现有的 fresh-DB / upgraded-DB 一致性测试
+> （`test_a_fresh_database_and_an_upgraded_one_end_up_identical`）**看不到这个约束**：它比较的是
+> `PRAGMA table_info` 的列和 `PRAGMA index_list` 的索引，CHECK 两者都不在里面。所以
+> `tests/test_event_types.py` 单独对 fresh 和 upgraded 两条路径断言 DDL 里没有 CHECK，并以
+> “迁移前的 fixture DDL 里确实有 CHECK”作反证，防止这条断言空转。
+
+#### 枚举的单一来源
+
+同时修正一处此前的表述：本节与审计报告 §2.11 原先把 `EventType` 缺 `branch_publish` 称为“既存脱节”
+（引 `code-audit-2026-09.md` §2.4-4）。**这个说法是错的**——那不是脱节，是机制：
 
 ~~~text
-A. 一次性放宽 CHECK，枚举归 schemas.py 的 EventType Literal 单一持有
-   → 此后新增事件类型只是代码改动，不再触发迁移
-   → 代价：DB 层不再拦截非法值（HTTP 边界已由 Pydantic 拦住，服务端写入是内部路径）
-
-B. 保留 CHECK，每个里程碑批量重建一次表
-   → DB 层完整性最强
-   → 代价：v0.11、v0.12 各背一次表重建 + schema 一致性验证
+CLIENT_EVENT_TYPES   客户端可以声称发生了什么 → EventIn.event_type；非法值在边界上就是 422
+SERVER_EVENT_TYPES   只有服务端能确立的事实   → branch_publish 喂 hot_score
 ~~~
 
-顺带：`schemas.py` 的 `EventType` 目前是 `Literal["play", "complete", "branch_open"]`，
-**缺 `branch_publish`**（DB CHECK 里有）。这是 `code-audit-2026-09.md` §2.4-4 已记录的既存脱节。
-无论选 A 还是 B，都应先把枚举收成单一来源，否则每加一个事件类型都要改两处。
+如果客户端可写的集合包含 `branch_publish`，任何匿名请求就能自报发布成功、给自己的故事加热排名。
+`test_clients_cannot_report_publication_or_cross_story_events` 已经钉住了这一点。
+
+真正的缺陷是三条，都已修：
+
+1. **两个集合没有名字，意图不可见** → 新增 `server/app/event_types.py`，用两个 Literal 显式分开；
+2. **`services/stories.py` 用裸字符串 `"branch_publish"` 写入**，绕开一切检查 → 改用 `BRANCH_PUBLISH` 常量；
+3. **没有测试钉住“服务端专属”这个列表** → `test_a_client_cannot_report_any_server_only_event_type`
+   按 `SERVER_EVENT_TYPES` 参数化，将来新增第二个服务端类型自动被覆盖，不需要有人记得补测试。
+
+DB 层的拦截没有消失，而是移到了唯一的写入口：`InteractionsRepository.insert_event` 是这张表唯一的
+INSERT，遇到未知类型就抛错。对拼写错误来说这比 CHECK 更早、更准——它在写下错别字的那次运行里报错，
+而不是在生产环境抛 IntegrityError，更不是被存进去然后在所有读它的聚合里静默缺席。
+
+**Phase 5 加埋点时的动作**：在 `app/event_types.py` 的 `ClientEventType` 里加一项。就这一处——
+`EVENT_TYPES` 由 `get_args` 派生，`EventIn` 按名字引用 `ClientEventType`，`insert_event` 的运行时守卫
+读同一个元组，数据库侧不再有任何副本，因此**不触发迁移**。
+
+> ⚠️ 未收口的部分：前端还有两份客户端枚举的副本，`src/domain/dataSource.ts:27` 与
+> `src/communityApi.ts:211`，都是 `'play' | 'complete' | 'branch_open'`。两份都正确地不含
+> `branch_publish`，所以这不是安全问题，但意味着一个跨栈的新事件类型目前要改三处。
+> 合理的收口位置是 `src/types.ts`（依赖链的最底层）。本次没有动它：这两个文件所在的目录正被另一个
+> 改动占用，且它属于前端边界而非本 slice。Phase 5 实现时应一并处理。
 
 需要的分析方式：
 

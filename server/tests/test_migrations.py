@@ -11,7 +11,7 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
-from app.database import Database
+from app.database import MIGRATIONS, Database
 from app.main import create_app
 
 TIMESTAMP = "2026-09-07T00:00:00+00:00"
@@ -58,7 +58,10 @@ def test_empty_database_migrates_once_without_backup(tmp_path):
     database = Database(path)
     database.initialize()
     with database.connect() as conn:
-        assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [1, 2, 3]
+        # Derived rather than spelled out: the contract is "every registered migration ran, in
+        # order, and was recorded", not "there happen to be three".
+        assert MIGRATIONS, "MIGRATIONS must not be empty"
+        assert [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")] == [version for version, _ in MIGRATIONS]
         assert conn.execute("SELECT COUNT(*) FROM publish_requests").fetchone()[0] == 0
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     before = schema_snapshot(path)
@@ -84,7 +87,7 @@ def test_concurrent_legacy_initialization_applies_migrations_and_backup_once(tmp
     with sqlite3.connect(path) as conn:
         # The v0.5 database already carries the v1 tables, so the baseline is skipped and only
         # the migrations that actually changed something are recorded.
-        assert conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [(2,), (3,)]
+        assert conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [(version,) for version, _ in MIGRATIONS if version != 1]
         assert conn.execute("SELECT branch_root_node_id FROM nodes WHERE id = 'route-b'").fetchone()[0] == "route-b"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     backups = list(tmp_path.glob("concurrent.db.backup-*.sqlite3"))

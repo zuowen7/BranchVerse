@@ -25,6 +25,9 @@ EMAIL_MIGRATION = 3
 # What a v0.5 file records: the baseline is skipped because its tables already exist, so version
 # 1 never appears, and every later version does.
 PRE_EMAIL_VERSIONS = sorted(version for version, _ in MIGRATIONS if 1 < version < EMAIL_MIGRATION)
+# And what the same file holds once every migration has run. Derived for the same reason: a test
+# about the email upgrade should not fail because a later, unrelated migration was registered.
+UPGRADED_VERSIONS = sorted(version for version, _ in MIGRATIONS if version != 1)
 # Every table that holds reader-visible or account-visible state.
 CONTENT_TABLES = (
     "users", "auth_accounts", "sessions", "stories", "nodes", "reactions", "events", "publish_requests",
@@ -139,7 +142,7 @@ def test_an_existing_database_keeps_every_row_and_gains_an_empty_email(tmp_path)
     database.initialize()
     after = snapshot(path)
 
-    assert versions(path) == [2, EMAIL_MIGRATION]
+    assert versions(path) == UPGRADED_VERSIONS
     for table in CONTENT_TABLES:
         if table == "users":
             continue
@@ -252,7 +255,7 @@ def test_the_email_migration_can_be_retried_after_a_failure(tmp_path):
         conn.execute("DROP TABLE email_tokens")
 
     Database(path).initialize()
-    assert versions(path) == [2, EMAIL_MIGRATION]
+    assert versions(path) == UPGRADED_VERSIONS
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM users WHERE email IS NULL").fetchone()[0] == 2
         assert conn.execute("SELECT handle FROM users ORDER BY handle").fetchall() == [("legacy-author",), ("legacy-owner",)]

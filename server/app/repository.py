@@ -5,6 +5,7 @@ import json
 import sqlite3
 
 from .database import Database, decode_story
+from .event_types import EVENT_TYPES, EventType
 
 
 def as_dict(row: sqlite3.Row | None) -> dict | None:
@@ -214,7 +215,13 @@ class InteractionRepository:
         else:
             conn.execute("DELETE FROM reactions WHERE user_id = ? AND node_id = ? AND kind = 'like'", (actor_id, node_id))
 
-    def insert_event(self, conn: sqlite3.Connection, story_id: str, node_id: str | None, actor_id: str | None, event_type: str, session_id: str | None, timestamp: str) -> dict:
+    def insert_event(self, conn: sqlite3.Connection, story_id: str, node_id: str | None, actor_id: str | None, event_type: EventType, session_id: str | None, timestamp: str) -> dict:
+        # The database no longer checks this: migration 4 dropped `CHECK (event_type IN (...))`,
+        # which SQLite cannot extend without a table rebuild. This is the only INSERT into
+        # events, so it is where the vocabulary is enforced - a typo raises in the run that made
+        # it instead of being stored and then silently absent from every aggregate that reads it.
+        if event_type not in EVENT_TYPES:
+            raise ValueError(f"unknown event_type {event_type!r}; declare it in app/event_types.py")
         cursor = conn.execute(
             "INSERT INTO events(user_id, story_id, node_id, event_type, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (actor_id, story_id, node_id, event_type, session_id, timestamp),
