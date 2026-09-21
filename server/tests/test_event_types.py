@@ -115,6 +115,25 @@ def test_an_unknown_event_type_is_refused_before_it_reaches_the_database(client,
     assert count_events(db_path, BRANCH_PUBLISH) == before + 1
 
 
+@pytest.mark.parametrize("event_type", sorted(CLIENT_EVENT_TYPES))
+def test_every_client_event_type_is_accepted_at_the_edge(client, db_path, event_type):
+    """The other half of the split: widening the vocabulary must not narrow what gets through.
+
+    The server-only test below proves the boundary refuses; this proves it admits. v0.11 Phase 5
+    added `story_open`, `draft_started` and `route_backtrack` to `ClientEventType`, and a reader's
+    page reporting one must not meet a 422 - a refused event is a metric that silently stays zero.
+
+    Both tests read the same tuples, so a new event type is covered by adding one entry and by no
+    test at all.
+    """
+    before = count_events(db_path, event_type)
+
+    response = client.post("/api/v1/events", json={"story_id": "last-train", "node_id": "station", "event_type": event_type})
+
+    assert response.status_code == 202, response.text
+    assert count_events(db_path, event_type) == before + 1
+
+
 @pytest.mark.parametrize("event_type", sorted(SERVER_EVENT_TYPES))
 def test_a_client_cannot_report_any_server_only_event_type(client, db_path, event_type):
     """Every server-only type is refused at the edge, not just the one that exists today.
@@ -182,5 +201,8 @@ def test_the_rebuild_keeps_every_row_and_the_autoincrement_promise(tmp_path):
         conn.execute("INSERT INTO events(story_id, event_type, created_at) VALUES ('legacy-story', 'play', ?)", (now_iso(),))
         next_id = conn.execute("SELECT MAX(id) FROM events").fetchone()[0]
 
-    assert after == kept
+    # Projected onto the columns the fixture had: migration 5 adds `event_id` afterwards, and
+    # "the row survived the rebuild" is a claim about the values that existed, not about the
+    # schema the rebuild happened under.
+    assert [{key: row[key] for key in kept[0]} for row in after] == kept
     assert next_id == high_water + 1

@@ -39,5 +39,14 @@ def unlike(node_id: str, request: Request, user: dict = Depends(current_user)) -
 
 @router.post("/events", status_code=status.HTTP_202_ACCEPTED)
 def record_event(payload: EventIn, request: Request, user: dict | None = Depends(optional_user)) -> dict:
+    """Accept one client-observed event.
+
+    Idempotent on `EventIn.event_id`. A page that retries after a lost response is answered 202
+    again and the replay is stored nowhere: the dedup is the partial unique index
+    `events_event_id_unique`, not a set in this process, so it also holds across workers, across
+    restarts and for a request that arrives twice at once. The response says which happened
+    (`deduplicated`), but the status does not distinguish them - a duplicate event is not a
+    failure the reader's page should have to handle, and telemetry is already best-effort here.
+    """
     _enforce_events_budget(request)
     return request.app.state.interactions.record_event(payload, viewer_id(user))

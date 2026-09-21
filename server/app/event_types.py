@@ -41,7 +41,36 @@ from typing import Literal, get_args
 
 # What a reader's browser may report. Adding a client event type means adding it here and
 # nowhere else; EventIn picks this up by name.
-ClientEventType = Literal["play", "complete", "branch_open"]
+#
+# Each entry has one meaning, and the meaning does not change when the UI around it does
+# (v0.11 §16.6). `node_id` always names the node the event is *about*, which for `choice_select`
+# is the node chosen - the node it was chosen from is that node's `parent_id`, so no
+# `from_node_id` column is needed and the narrative graph stays the only source of that fact.
+#
+#   play            the reader was shown a node's body
+#   complete        the reader reached an ending
+#   branch_open     the reader opened the continuation editor. Not the button appearing on the
+#                   page, and not a mouse passing over it
+#   choice_select   the reader clicked an existing choice
+#   story_open      the reader entered the story. The reading funnel starts here; this is not
+#                   "a story card was rendered in the library", which v0.11 does not record
+#   draft_started   the reader first typed body text into the continuation editor, once per draft
+#                   - not on every keystroke
+#   route_backtrack the reader deliberately returned to an earlier node or re-explored a route
+#
+# The last three arrive with v0.11 Phase 5. They are client-observed behaviour like the four above
+# them, so they belong on this side of the line and nowhere else: the database holds no copy of
+# the vocabulary to migrate (see the module docstring), and `EventIn` widens by itself because it
+# names this Literal rather than repeating it.
+ClientEventType = Literal[
+    "play",
+    "complete",
+    "branch_open",
+    "choice_select",
+    "story_open",
+    "draft_started",
+    "route_backtrack",
+]
 
 # What only the server may write. Each one also gets a named constant below, so call sites stop
 # passing bare strings that nothing checks.

@@ -27,4 +27,5 @@ class InteractionService:
                     raise InvalidOperation("node does not belong to story")
             return self.repository.interactions.insert_event(
                 conn, payload.story_id, payload.node_id, actor_id, payload.event_type, payload.session_id, now_iso(),
+                payload.event_id,
             )
