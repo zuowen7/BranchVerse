@@ -90,21 +90,24 @@ def test_the_budget_belongs_to_the_account_not_the_address(app_factory):
     assert allowed.status_code == 201
 
 
-def test_creating_a_story_spends_the_same_budget_as_publishing_a_route(app_factory):
+def test_creating_a_story_spends_the_same_budget_as_publishing_a_route(app_factory, creator_grant, tmp_path):
     """Otherwise the budget is trivially dodged by switching endpoint."""
     with TestClient(app_factory(attempts=2)) as client:
         sign_up(client, "writer")
+        # Starting an Original Story needs a creator grant, and the two budgets are the same one:
+        # the point of this test is the shared budget, not who may create a Story.
+        creator_grant(tmp_path / "publish.db", "writer")
         story = first_story(client)
         assert publish(client, story["id"], story["root_node_id"], "Route").status_code == 201
 
         created = client.post("/api/v1/stories", json={
-            "id": "another-world", "title": "Another world", "subtitle": "", "description": "",
+            "title": "Another world", "subtitle": "", "description": "",
             "tags": [], "visibility": "public",
         })
         assert created.status_code == 201
 
         exhausted = client.post("/api/v1/stories", json={
-            "id": "one-world-too-many", "title": "One world too many", "subtitle": "",
+            "title": "One world too many", "subtitle": "",
             "description": "", "tags": [], "visibility": "public",
         })
 

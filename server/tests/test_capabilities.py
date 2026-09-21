@@ -20,7 +20,9 @@ from app.services.capabilities import CAPABILITY_NAMES, account_state_for, capab
 
 PASSWORD = "a-long-enough-password"
 ADDRESS = "writer@example.com"
-NEW_STORY = {"id": "a-new-story", "title": "A new story", "subtitle": "", "description": "", "tags": []}
+# No `id`: the server names a Story now, and a request that still sends one is refused rather than
+# quietly given a different name (docs/architecture-audit-2026-09-18.md section 2.5).
+NEW_STORY = {"title": "A new story", "subtitle": "", "description": "", "tags": []}
 BRANCH = {"parent_id": "station", "title": "冲进雨里", "choice_label": "追出去", "body": "你越过安全线追了出去。", "kind": "community"}
 
 
@@ -185,21 +187,60 @@ def test_a_guest_asked_directly_can_do_nothing_at_all(site):
     assert capabilities_for(None, app.state.settings) == dict.fromkeys(CAPABILITY_NAMES, False)
 
 
-def test_creating_an_original_story_is_not_gated_on_the_creator_capability_yet(site):
-    """A known gap, pinned rather than described.
+def test_creating_an_original_story_is_gated_on_the_creator_grant(site, creator_grant):
+    """The gap this test used to pin is closed, and the two answers now agree.
 
-    `can_create_original_story` is false for everyone, because there is no grant table to read
-    until the Creator slice lands - while `POST /stories` is still open to any confirmed account.
-    The two close together in that slice (docs/creator-system-v0.11.md, Slice 1), and this test is
-    written to fail on the day they do, so the change cannot happen by accident and unremarked.
+    `can_create_original_story` used to be false for everyone while `POST /stories` was open to any
+    confirmed account - a known gap, written down so it could not close unnoticed. It has closed:
+    the capability reads the creator grant and the endpoint refuses without one, so what an account
+    is told and what it can do are the same fact.
     """
     app, mailer = site()
+    database_path = app.state.repository.db.path
 
     with TestClient(app) as client:
         register(client)
         client.post("/api/v1/auth/verify", json={"token": mailer.token_for(ADDRESS)})
+        refused = client.post("/api/v1/stories", json=NEW_STORY)
+        before_grant = client.get("/api/v1/auth/me").json()
+
+        creator_grant(database_path, "writer", note="invite")
+        after_grant = client.get("/api/v1/auth/me").json()
         created = client.post("/api/v1/stories", json=NEW_STORY)
+
+    assert before_grant["capabilities"]["can_create_original_story"] is False
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "CREATOR_REQUIRED"
+    assert after_grant["capabilities"]["can_create_original_story"] is True
+    assert created.status_code == 201, created.text
+    assert created.json()["status"] == "draft"
+    assert created.json()["derivation_kind"] == "original"
+
+
+def test_a_revoked_creator_is_told_so_on_the_next_request(site, creator_grant):
+    """The capability is read from the grant table, not remembered on the session.
+
+    A grant is the one capability that can be taken away while somebody is signed in. A session
+    cookie that kept advertising it would be a button that opens a 403.
+    """
+    app, mailer = site()
+    database_path = app.state.repository.db.path
+
+    with TestClient(app) as client:
+        register(client)
+        client.post("/api/v1/auth/verify", json={"token": mailer.token_for(ADDRESS)})
+        creator_grant(database_path, "writer")
+
+        from app.database import Database
+        from app.repository import Repository
+        from app.services.creator import CreatorService
+
+        service = CreatorService(Repository(Database(database_path)))
+        service.revoke(service.require_account("writer")["id"])
+
         me = client.get("/api/v1/auth/me").json()
+        refused = client.post("/api/v1/stories", json=NEW_STORY)
 
     assert me["capabilities"]["can_create_original_story"] is False
-    assert created.status_code == 201, created.text
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "CREATOR_REQUIRED"

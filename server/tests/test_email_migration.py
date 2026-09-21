@@ -32,6 +32,41 @@ UPGRADED_VERSIONS = sorted(version for version, _ in MIGRATIONS if version != 1)
 CONTENT_TABLES = (
     "users", "auth_accounts", "sessions", "stories", "nodes", "reactions", "events", "publish_requests",
 )
+# The columns this upgrade is allowed to introduce, per table. Listed rather than tolerated: a
+# migration that added an unexpected column fails. `users` gains the address and its verification
+# state (migration 3), `events` the client's dedup key (migration 5), and `stories` / `nodes` the
+# Creator lifecycle, derivation-provenance and governance columns (migration 6).
+ADDED_COLUMNS = {
+    "users": {"email", "email_verified_at"},
+    "events": {"event_id"},
+    "stories": {
+        "status", "branch_policy", "derivation_policy", "moderation_state", "derivation_kind",
+        "forked_from_story_id", "forked_from_node_id", "origin_story_id", "derivation_depth",
+    },
+    "nodes": {"moderation_state", "derivation_permission"},
+}
+# What an upgraded row must actually hold afterwards, for the columns the migration does not leave
+# empty. Empty is right for an address and for a client dedup key - inventing either would be a lie
+# - but the lifecycle columns are the opposite case: every Story that predates them was published,
+# because there was nothing that could have held one back, and marking them draft would hide every
+# existing Story from the catalog. `origin_story_id` is the row's own id, so it is given as a
+# function of the row rather than as a constant.
+BACKFILLED = {
+    "stories": {
+        "status": "published",
+        "branch_policy": "open",
+        "derivation_policy": "open",
+        "moderation_state": "active",
+        "derivation_kind": "original",
+        "forked_from_story_id": None,
+        "forked_from_node_id": None,
+        "origin_story_id": lambda row: row["id"],
+        "derivation_depth": 0,
+    },
+    # Existing contributions keep `story_only`: the consent field did not exist when they were
+    # published, and a migration is not the place to grant it retroactively.
+    "nodes": {"moderation_state": "active", "derivation_permission": "story_only"},
+}
 
 
 def table_shape(conn, table):
@@ -144,16 +179,17 @@ def test_an_existing_database_keeps_every_row_and_gains_an_empty_email(tmp_path)
 
     assert versions(path) == UPGRADED_VERSIONS
     for table in CONTENT_TABLES:
-        if table == "users":
-            continue
-        assert after[table] == before[table], table
-    # Existing rows have no address, and inventing one would be a lie.
-    for previous, migrated in zip(before["users"], after["users"], strict=True):
-        assert migrated["email"] is None
-        assert migrated["email_verified_at"] is None
-        assert dict(previous) == {
-            key: value for key, value in migrated.items() if key not in {"email", "email_verified_at"}
-        }
+        added = ADDED_COLUMNS.get(table, set())
+        expected_novel = dict.fromkeys(added) | BACKFILLED.get(table, {})
+        for previous, migrated in zip(before[table], after[table], strict=True):
+            # Every column that existed before is unchanged, and a column the upgrade introduced is
+            # asserted by value rather than skipped.
+            assert {key: migrated[key] for key in previous} == previous, table
+            novel = set(migrated) - set(previous)
+            assert novel <= added, table
+            for column in novel:
+                want = expected_novel[column]
+                assert migrated[column] == (want(migrated) if callable(want) else want), (table, column)
 
 
 def test_a_fresh_database_and_an_upgraded_one_end_up_identical(tmp_path):

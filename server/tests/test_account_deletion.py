@@ -75,7 +75,7 @@ def test_deleting_an_account_removes_everything_that_points_at_the_person(app, s
 
     assert report == {
         "id": account["id"], "handle": "writer",
-        "anonymised_routes": 1, "anonymised_stories": 0, "removed_likes": 1,
+        "anonymised_routes": 1, "anonymised_stories": 0, "deleted_draft_stories": 0, "removed_likes": 1,
     }
     after = counts(tmp_path / "accounts.db")
     # The account and every credential that belonged to it.
@@ -143,19 +143,94 @@ def test_another_authors_route_keeps_working_after_the_deletion(app, service):
         assert author_two.post("/api/v1/stories/last-train/nodes", json={**BRANCH, "parent_id": anchor["id"], "title": "更进一步"}).status_code == 201
 
 
-def test_a_story_the_account_owned_is_not_deleted_with_it(app, service):
-    """Deleting a story would remove other people's routes along with it: nodes cascade from it."""
+def publish_story(client: TestClient, title: str = "他们的故事") -> dict:
+    """A Story of their own, with an opening scene, published."""
+    created = client.post("/api/v1/stories", json={"title": title})
+    assert created.status_code == 201, created.text
+    story = created.json()
+    root = client.post(f"/api/v1/stories/{story['id']}/nodes", json={
+        "title": "开篇", "choice_label": "开始", "body": "这是他们的世界。", "kind": "canon",
+    })
+    assert root.status_code == 201, root.text
+    published = client.post(f"/api/v1/stories/{story['id']}/publish")
+    assert published.status_code == 200, published.text
+    return {**story, "root_node_id": root.json()["id"]}
+
+
+def test_a_published_story_the_account_owned_is_not_deleted_with_it(app, service, creator_grant, tmp_path):
+    """Deleting a Story would remove other people's routes along with it: nodes cascade from it."""
     with TestClient(app) as client:
         account = register(client, "writer", email="writer@example.com")
-        created = client.post("/api/v1/stories", json={"id": "their-story", "title": "他们的故事"}).json()
+        creator_grant(tmp_path / "accounts.db", "writer")
+        story = publish_story(client)
 
         report = service.delete(account["id"])
 
         assert report["anonymised_stories"] == 1
-        still_there = client.get("/api/v1/stories/their-story")
+        assert report["deleted_draft_stories"] == 0
+        still_there = client.get(f"/api/v1/stories/{story['id']}")
         assert still_there.status_code == 200
         assert still_there.json()["owner_id"] == TOMBSTONE_ID
-        assert created["owner_id"] == account["id"]
+
+
+def test_an_unpublished_draft_is_deleted_rather_than_kept(app, service, creator_grant, tmp_path):
+    """The rule the published-content behaviour was never right for.
+
+    A Story created but never published was a private draft: nobody else could read it, nobody could
+    branch from it, and keeping it forever under an anonymised name would be preserving a document
+    its author deleted. So the whole draft goes, nodes included.
+    """
+    with TestClient(app) as client:
+        account = register(client, "writer", email="writer@example.com")
+        creator_grant(tmp_path / "accounts.db", "writer")
+        draft = client.post("/api/v1/stories", json={"title": "未发布的故事"}).json()
+        root = client.post(f"/api/v1/stories/{draft['id']}/nodes", json={
+            "title": "草稿开篇", "choice_label": "开始", "body": "还没有人读过这一段。", "kind": "canon",
+        })
+        assert root.status_code == 201, root.text
+
+        report = service.delete(account["id"])
+
+    assert report["anonymised_stories"] == 0
+    assert report["deleted_draft_stories"] == 1
+    with sqlite3.connect(tmp_path / "accounts.db") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM stories WHERE id = ?", (draft["id"],)).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM nodes WHERE id = ?", (root.json()["id"],)).fetchone()[0] == 0
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_a_draft_another_authors_story_already_depends_on_is_kept(app, service, creator_grant, tmp_path):
+    """Deleting a draft is only right while nothing outside it refers to it.
+
+    The API cannot produce this state today - a Variant may only be derived from a published Story -
+    but the deletion rule must not rest on that staying true, because the row it would destroy is
+    somebody else's provenance anchor.
+    """
+    database = tmp_path / "accounts.db"
+    with TestClient(app) as client:
+        account = register(client, "writer", email="writer@example.com")
+        creator_grant(database, "writer")
+        draft = client.post("/api/v1/stories", json={"title": "被引用的草稿"}).json()
+
+    with TestClient(app) as other:
+        register(other, "other", email="other@example.com")
+        creator_grant(database, "other")
+        referencing = other.post("/api/v1/stories", json={"title": "来自另一个作者的变体"}).json()
+
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "UPDATE stories SET forked_from_story_id = ?, origin_story_id = ? WHERE id = ?",
+            (draft["id"], draft["id"], referencing["id"]),
+        )
+
+    report = service.delete(account["id"])
+
+    assert report["deleted_draft_stories"] == 0
+    assert report["anonymised_stories"] == 1
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT owner_id FROM stories WHERE id = ?", (draft["id"],)).fetchone()[0] == TOMBSTONE_ID
+        assert conn.execute("SELECT forked_from_story_id FROM stories WHERE id = ?", (referencing["id"],)).fetchone()[0] == draft["id"]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_the_anonymised_author_cannot_be_signed_in_as_or_registered(app, service):

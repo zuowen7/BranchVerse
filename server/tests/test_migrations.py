@@ -17,6 +17,45 @@ from app.main import create_app
 TIMESTAMP = "2026-09-07T00:00:00+00:00"
 SECRET = "branchverse-test-session-secret"
 TABLES = ("users", "auth_accounts", "sessions", "stories", "nodes", "reactions", "events")
+# The columns an upgrade from the v0.5 fixture may introduce, per table. Declared rather than
+# ignored: an upgrade that adds a column nobody named still fails below. `users` gains the address
+# and its verification state (migration 3), `events` the client's dedup key (migration 5), and
+# `stories`/`nodes` the Creator, Story-lifecycle and derivation columns of migration 6.
+ADDED_COLUMNS = {
+    "users": {"email", "email_verified_at"},
+    "events": {"event_id"},
+    "stories": {
+        "status", "branch_policy", "derivation_policy", "moderation_state", "derivation_kind",
+        "forked_from_story_id", "forked_from_node_id", "origin_story_id", "derivation_depth",
+    },
+    "nodes": {"moderation_state", "derivation_permission"},
+}
+# Of those, the ones an existing row must come out of holding nothing: an account that predates
+# registration has no address, and an event that predates client keys has none. The rest of
+# migration 6's columns are deliberately *not* here - it backfills them, because a Story that
+# existed before the lifecycle did was published by definition - so they are asserted by value
+# instead, in `BACKFILLED` below and by the fresh/upgraded parity test in `test_email_migration.py`.
+EMPTY_WHEN_ADDED = {"email", "email_verified_at", "event_id"}
+# What an upgraded row holds in the columns the migration fills rather than leaves empty.
+# `origin_story_id` points at the row itself, so it is written as a function of the row: that
+# self-reference is what makes "walk forked_from_story_id until it stops" terminate at the Story a
+# line began in.
+BACKFILLED = {
+    "stories": {
+        "status": "published",
+        "branch_policy": "open",
+        "derivation_policy": "open",
+        "moderation_state": "active",
+        "derivation_kind": "original",
+        "forked_from_story_id": None,
+        "forked_from_node_id": None,
+        "origin_story_id": lambda row: row["id"],
+        "derivation_depth": 0,
+    },
+    # A community route written before the consent field existed keeps `story_only`: the migration
+    # must not license old contributions for derivation retroactively.
+    "nodes": {"moderation_state": "active", "derivation_permission": "story_only"},
+}
 
 
 def snapshot(path):
@@ -102,24 +141,47 @@ def test_legacy_migration_preserves_content_identity_and_live_accounts(tmp_path,
     database = Database(path)
     database.initialize()
     after = snapshot(path)
+    # Migration 2 rewrites node provenance, and is the only thing allowed to change a value that
+    # already existed. Everything else survives by value, including the columns this upgrade adds,
+    # which are asserted against what they are supposed to be rather than merely not-NULL.
+    provenance_columns = {"branched_from_node_id", "branch_root_node_id", "branch_depth"}
     for table in TABLES:
-        if table == "nodes":
-            continue
+        allowed_changes = provenance_columns if table == "nodes" else set()
+        added = ADDED_COLUMNS.get(table, set())
+        expected_novel = dict.fromkeys(added) | BACKFILLED.get(table, {})
+        # Columns that did not exist before the upgrade are compared against what they are
+        # supposed to hold below, not against their own absence: a row that gains a column has no
+        # previous value for it, so including it here would compare a value with nothing.
         for previous, migrated in zip(before[table], after[table], strict=True):
-            # Every column that existed before is unchanged; a later column may have been added,
-            # and is asserted empty rather than ignored. `novel` is what this upgrade introduced.
-            assert {key: migrated[key] for key in previous} == previous, table
+            assert {
+                key: value for key, value in previous.items() if key not in allowed_changes | added
+            } == {
+                key: value for key, value in migrated.items() if key not in allowed_changes | added
+            }, table
             novel = set(migrated) - set(previous)
-            assert novel <= {"email", "email_verified_at"}, table
-            # An existing account has no address, and inventing one would be a lie.
-            assert all(migrated[column] is None for column in novel), table
-    allowed_changes = {"branched_from_node_id", "branch_root_node_id", "branch_depth"}
-    for previous, migrated in zip(before["nodes"], after["nodes"], strict=True):
-        assert {key: value for key, value in previous.items() if key not in allowed_changes} == {key: value for key, value in migrated.items() if key not in allowed_changes}
+            assert novel <= added, table
+            for column in novel:
+                want = expected_novel[column]
+                assert migrated[column] == (want(migrated) if callable(want) else want), (table, column)
+            # An address or a client key invented for a row that already existed would be a lie.
+            assert all(migrated[column] is None for column in novel & EMPTY_WHEN_ADDED), table
     migrated = {node["id"]: node for node in after["nodes"]}
     assert migrated["route-a"]["branch_root_node_id"] == "route-a"
     assert migrated["route-b"]["branch_root_node_id"] == "route-b"
     assert migrated["route-b"]["branch_depth"] == 2
+    # The old community routes are not retroactively licensed for derivation, one by one: this is
+    # the promise migration 6 makes with `derivation_permission`'s default.
+    assert migrated["route-a"]["derivation_permission"] == "story_only"
+    assert migrated["route-b"]["derivation_permission"] == "story_only"
+    assert migrated["legacy-root"]["derivation_permission"] == "story_only"
+    # And every pre-existing Story is published, which is what keeps the catalog from going empty
+    # on the day the lifecycle columns arrive.
+    stories = {story["id"]: story for story in after["stories"]}
+    assert stories["legacy-story"]["status"] == "published"
+    assert stories["legacy-story"]["origin_story_id"] == "legacy-story"
+    assert stories["legacy-story"]["derivation_depth"] == 0
+    assert stories["other-story"]["status"] == "published"
+    assert all(story["origin_story_id"] == story["id"] for story in after["stories"])
     backups = list(tmp_path.glob("legacy.db.backup-*.sqlite3"))
     assert len(backups) == 1
     assert snapshot(backups[0]) == before

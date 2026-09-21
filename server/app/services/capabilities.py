@@ -62,14 +62,22 @@ def may_publish_routes(user: dict | None, settings: Settings) -> bool:
     return user.get("email_verified_at") is not None
 
 
-def capabilities_for(user: dict | None, settings: Settings) -> dict[str, bool]:
+def capabilities_for(user: dict | None, settings: Settings, *, is_creator: bool = False) -> dict[str, bool]:
     """Every capability, for every caller, including the guest.
 
-    `can_create_original_story` is false for everyone until there is a Creator grant to read: it is
-    the one capability that comes from a grant rather than from the account's own state, and the
-    grant table arrives with the Creator/Variant slice (docs/creator-system-v0.11.md, Slice 1).
-    Until then no new Original Story is gated on it, so nothing is hidden that a reader could have
-    used.
+    `is_creator` is passed in rather than looked up here, because this module answers "what does
+    this state permit" and holds no database. The caller that owns the grant table reads it and
+    hands the answer over; that a Creator *is* a grant and not an account state is the reason the
+    parameter exists at all (docs/creator-system-v0.11.md section 3).
+
+    `can_create_original_story` is `is_creator AND may_write`, not `is_creator` alone. The endpoint
+    it describes refuses an unconfirmed account before it ever asks about the grant, so a capability
+    that said true in that case would be telling the frontend to show a button that cannot work -
+    which is exactly the drift this module exists to prevent. See `may_publish_routes`.
+
+    `can_derive_story` is the same predicate as `can_publish_route` because they are the same
+    account requirement: an active member may continue inside a Story and may open a Variant of one.
+    The two names stay separate because the Story-level policies behind them are independent.
     """
     state = account_state_for(user)
     may_write = may_publish_routes(user, settings)
@@ -77,5 +85,5 @@ def capabilities_for(user: dict | None, settings: Settings) -> dict[str, bool]:
         "can_like": state != "guest",
         "can_publish_route": may_write,
         "can_derive_story": may_write,
-        "can_create_original_story": False,
+        "can_create_original_story": bool(is_creator) and may_write,
     }

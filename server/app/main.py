@@ -4,12 +4,14 @@ import asyncio
 import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .botcheck import BotCheckOutcome
 from .config import load_settings
@@ -29,6 +31,39 @@ from .services.stories import StoryService
 from .services.verification import VerificationService
 from .turnstile import verify_turnstile
 from .version import __version__
+
+
+class FrontendStaticFiles(StaticFiles):
+    """Serve assets normally and fall back to the SPA shell for navigations.
+
+    ``StaticFiles(html=True)`` only resolves directory indexes; client-side routes such as
+    ``/story/demo/read/node`` are not files or directories.  Keep the fallback deliberately
+    narrow so missing assets and API/documentation paths remain ordinary 404s.
+    """
+
+    _reserved_prefixes = ("/api", "/health", "/docs", "/openapi.json")
+
+    def __init__(self, directory: str | os.PathLike[str], *, index_file: Path, **kwargs):
+        super().__init__(directory=directory, html=True, **kwargs)
+        self.index_file = index_file
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404 or not self._is_navigation(scope):
+                raise
+            return FileResponse(self.index_file)
+
+    @classmethod
+    def _is_navigation(cls, scope) -> bool:
+        if scope.get("method") not in {"GET", "HEAD"}:
+            return False
+        path = unquote(scope.get("path", "/"))
+        if any(path == prefix or path.startswith(prefix + "/") for prefix in cls._reserved_prefixes):
+            return False
+        # A final extension identifies an asset (including missing assets), not a SPA route.
+        return "." not in path.rstrip("/").rsplit("/", 1)[-1]
 
 
 def resolve_static_dir() -> Path | None:
@@ -114,6 +149,12 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
         redoc_url="/redoc" if settings.docs_enabled else None,
         openapi_url="/openapi.json" if settings.docs_enabled else None,
     )
+    if not settings.docs_enabled:
+        @app.get("/redoc", include_in_schema=False)
+        def _hidden_redoc():
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404)
+
     app.state.repository = repository
     app.state.settings = settings
     # Injected rather than imported by the router, so a test can decide the outcome without a
@@ -126,6 +167,7 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
         app.state.mailer,
         public_url=settings.public_url,
         ttl_minutes=settings.verify_token_ttl_minutes,
+        reset_ttl_minutes=settings.reset_token_ttl_minutes,
     )
     app.state.stories = StoryService(repository)
     app.state.interactions = InteractionService(repository, app.state.stories)
@@ -157,7 +199,7 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Idempotency-Key"],
     )
 
@@ -191,7 +233,11 @@ def create_app(database_path: Path | str | None = None, seed: bool | None = None
     # fall through to the single-page frontend.
     static_dir = resolve_static_dir()
     if static_dir is not None:
-        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
+        app.mount(
+            "/",
+            FrontendStaticFiles(directory=str(static_dir), index_file=static_dir / "index.html"),
+            name="frontend",
+        )
 
     return app
 

@@ -47,6 +47,23 @@ CREATE TABLE IF NOT EXISTS email_tokens (
     created_at TEXT NOT NULL
 );
 
+-- Creator status is a grant rather than a column on `users`: it can be revoked, traced to whoever
+-- issued it, and re-issued without rewriting the account. The partial index below is what makes
+-- "at most one active grant" true, and revoked rows stay as history. Migration 6 adds this to
+-- databases that predate it.
+CREATE TABLE IF NOT EXISTS creator_grants (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    granted_at TEXT NOT NULL,
+    granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    revoked_at TEXT,
+    note TEXT NOT NULL DEFAULT ''
+);
+
+-- Three answers that must not substitute for each other: `status` is the author's lifecycle,
+-- `visibility` is the audience, `moderation_state` is the platform's gate. `derivation_kind` and
+-- the forked/origin columns are Story-level provenance: Original -> Variant -> Variant. Migration 6
+-- adds all of them to databases that predate them and backfills existing Stories as published.
 CREATE TABLE IF NOT EXISTS stories (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL REFERENCES users(id),
@@ -56,6 +73,18 @@ CREATE TABLE IF NOT EXISTS stories (
     tags_json TEXT NOT NULL DEFAULT '[]',
     root_node_id TEXT,
     visibility TEXT NOT NULL DEFAULT 'public' CHECK (visibility IN ('public', 'unlisted', 'private')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived')),
+    branch_policy TEXT NOT NULL DEFAULT 'open' CHECK (branch_policy IN ('open', 'closed')),
+    derivation_policy TEXT NOT NULL DEFAULT 'open' CHECK (derivation_policy IN ('open', 'closed')),
+    moderation_state TEXT NOT NULL DEFAULT 'active' CHECK (moderation_state IN ('active', 'hidden', 'redacted')),
+    derivation_kind TEXT NOT NULL DEFAULT 'original' CHECK (derivation_kind IN ('original', 'variant')),
+    -- Nullable in storage even though every normal Story has an origin: a NOT NULL would mean
+    -- rebuilding `stories`, which `nodes` references. The service and the migration integrity test
+    -- are what hold the invariant.
+    forked_from_story_id TEXT REFERENCES stories(id) ON DELETE RESTRICT,
+    forked_from_node_id TEXT REFERENCES nodes(id) ON DELETE RESTRICT,
+    origin_story_id TEXT REFERENCES stories(id) ON DELETE RESTRICT,
+    derivation_depth INTEGER NOT NULL DEFAULT 0 CHECK (derivation_depth >= 0),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -74,6 +103,12 @@ CREATE TABLE IF NOT EXISTS nodes (
     branched_from_node_id TEXT REFERENCES nodes(id) ON DELETE RESTRICT,
     branch_root_node_id TEXT REFERENCES nodes(id) ON DELETE RESTRICT,
     branch_depth INTEGER NOT NULL DEFAULT 0 CHECK (branch_depth >= 0),
+    -- Whether the platform lets this node be shown at all, and whether its author opened it up as
+    -- the source of an independent Variant Story. Two different questions: the first is platform
+    -- governance, the second is the contributor's own consent. Canon nodes stay 'story_only'
+    -- because the Story owner's derivation_policy is what governs them. Migration 6 adds both.
+    moderation_state TEXT NOT NULL DEFAULT 'active' CHECK (moderation_state IN ('active', 'hidden', 'redacted')),
+    derivation_permission TEXT NOT NULL DEFAULT 'story_only' CHECK (derivation_permission IN ('story_only', 'in_platform')),
     created_at TEXT NOT NULL
 );
 
@@ -90,6 +125,11 @@ CREATE TABLE IF NOT EXISTS reactions (
 -- here would be a second copy that SQLite cannot extend without rebuilding the table, and it sat
 -- inside the publish transaction, so a stale one stopped publications rather than analytics.
 -- Migration 4 removes it from databases that already have it.
+--
+-- event_id is the client's own dedup key, and it is optional: an older client, or one that does
+-- not generate keys, sends nothing and stores NULL. Uniqueness is a partial index for exactly
+-- that reason - a plain UNIQUE would refuse the second NULL, which would make every event
+-- without a key collide with every other. Migration 5 adds both to databases that predate them.
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -97,6 +137,7 @@ CREATE TABLE IF NOT EXISTS events (
     node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
     event_type TEXT NOT NULL,
     session_id TEXT,
+    event_id TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -117,6 +158,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users(email) WHERE email
 -- not grow without bound.
 CREATE UNIQUE INDEX IF NOT EXISTS email_tokens_pending_unique
     ON email_tokens(email, purpose) WHERE used_at IS NULL;
+
+-- The idempotency of a client-reported event, enforced where it cannot be lost. Partial for the
+-- same reason as the two above: most rows have no client key, and only rows that have one can
+-- collide. See `_event_id_dedup` for why this is an index rather than a check in Python.
+CREATE UNIQUE INDEX IF NOT EXISTS events_event_id_unique ON events(event_id) WHERE event_id IS NOT NULL;
+
+-- One active creator grant per account. Partial so a revoked grant does not block re-granting the
+-- same person: the history stays, and only the open row is unique. A second active row is refused
+-- by the database rather than by the CLI that wrote it.
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_creator_grant_per_user
+    ON creator_grants(user_id) WHERE revoked_at IS NULL;
 """
 
 
@@ -379,7 +431,147 @@ def _event_type_check_removed(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX idx_events_story_type ON events(story_id, event_type)")
 
 
-MIGRATIONS = ((1, _baseline), (2, _independent_routes), (3, _email_verification), (4, _event_type_check_removed))
+def _event_id_dedup(conn: sqlite3.Connection) -> None:
+    """Add the client's dedup key, and an index that makes a replay store nothing second.
+
+    Telemetry is retried. A page posts an event, the response is lost, the page posts it again -
+    and without an identity for the event itself the second copy is indistinguishable from a
+    reader who really did open the story twice. v0.12 §18 therefore lets the client generate an
+    `event_id`, and this is the column and the constraint that make it mean something.
+
+    The check is an index and not a set in Python on purpose. A process-local `seen` set is
+    neither authoritative nor durable: it forgets on restart, it disagrees between workers, and
+    it would have to be consulted before the INSERT, which is a check-then-act race rather than a
+    constraint. `InteractionsRepository.insert_event` writes with `INSERT OR IGNORE` against this
+    index, so the database decides - in the same transaction as everything else, under the same
+    lock, on every worker.
+
+    `ALTER TABLE ADD COLUMN` rather than a rebuild: the column is nullable with no default, which
+    is the one shape SQLite can add in place, and migration 4 already proved a rebuild of this
+    table is only worth paying for when a constraint forces it. The `PRAGMA table_info` guard is
+    what `_email_verification` uses, for the same reason - a database whose baseline already
+    created the column must not fail here.
+
+    The index is partial. Every row that predates this migration, and every row from a client
+    that sends no key, has `event_id IS NULL`; a plain UNIQUE would let the first one in and
+    refuse the second, turning "no key" into a constraint violation.
+    """
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
+    if "event_id" not in existing:
+        conn.execute("ALTER TABLE events ADD COLUMN event_id TEXT")
+    _create_index(conn, "events_event_id_unique", "events", "event_id", unique=True, where="event_id IS NOT NULL")
+
+
+# What the Creator / Story-lifecycle migration adds to each table. The value is the column
+# definition as it also appears in SCHEMA, so a fresh install and an upgrade cannot end up with two
+# spellings of the same column; `test_a_fresh_database_and_an_upgraded_one_end_up_identical` is what
+# holds the two paths together.
+_STORIES_CREATOR_COLUMNS = {
+    "status": "TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived'))",
+    "branch_policy": "TEXT NOT NULL DEFAULT 'open' CHECK (branch_policy IN ('open', 'closed'))",
+    "derivation_policy": "TEXT NOT NULL DEFAULT 'open' CHECK (derivation_policy IN ('open', 'closed'))",
+    "moderation_state": "TEXT NOT NULL DEFAULT 'active' CHECK (moderation_state IN ('active', 'hidden', 'redacted'))",
+    "derivation_kind": "TEXT NOT NULL DEFAULT 'original' CHECK (derivation_kind IN ('original', 'variant'))",
+    # References are added with a NULL default on purpose: SQLite refuses `ADD COLUMN ... REFERENCES`
+    # with a non-NULL default, and the report in docs/architecture-audit-2026-09-18.md section 2.4 is
+    # why `origin_story_id` is not made NOT NULL by rebuilding the table `nodes` points at.
+    "forked_from_story_id": "TEXT REFERENCES stories(id) ON DELETE RESTRICT",
+    "forked_from_node_id": "TEXT REFERENCES nodes(id) ON DELETE RESTRICT",
+    "origin_story_id": "TEXT REFERENCES stories(id) ON DELETE RESTRICT",
+    "derivation_depth": "INTEGER NOT NULL DEFAULT 0 CHECK (derivation_depth >= 0)",
+}
+
+_NODE_GOVERNANCE_COLUMNS = {
+    "moderation_state": "TEXT NOT NULL DEFAULT 'active' CHECK (moderation_state IN ('active', 'hidden', 'redacted'))",
+    "derivation_permission": "TEXT NOT NULL DEFAULT 'story_only' CHECK (derivation_permission IN ('story_only', 'in_platform'))",
+}
+
+
+def _add_missing_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> set[str]:
+    """Add the columns of `columns` this database does not have yet, and report which were added.
+
+    SQLite has no `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so a database whose baseline already
+    created a column - every fresh install - has to be checked first, the way `_email_verification`
+    does it. The returned set is what the caller backfills: a column that was already there belongs
+    to rows somebody already decided about.
+    """
+    existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    added = set()
+    for name, definition in columns.items():
+        if name in existing:
+            continue
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        added.add(name)
+    return added
+
+
+def _creator_and_story_lifecycle(conn: sqlite3.Connection) -> None:
+    """Introduce creator grants, Story lifecycle and Story-level derivation provenance.
+
+    Three things happen here, and each is separately the reason a database that already holds
+    readers has to be told about them:
+
+    * `creator_grants` - an account becomes a Creator by holding a grant, not by carrying a role
+      column, so the status can be revoked and traced. `one_active_creator_grant_per_user` is what
+      makes "at most one open grant" a fact rather than a convention.
+    * The Story lifecycle columns (`status`, `branch_policy`, `derivation_policy`,
+      `moderation_state`) plus the derivation columns (`derivation_kind`, the two forked columns,
+      `origin_story_id`, `derivation_depth`).
+    * Node `moderation_state` and `derivation_permission`, so hiding content and opening a
+      community contribution to independent derivation are both expressible without a second table.
+
+    The backfill is deliberately per column and only for columns this run added. Every Story that
+    existed before the lifecycle did was published by definition - there was nothing that could hold
+    one back, and marking them draft would hide every existing Story from the catalog - so they
+    become `published`, `active`, `original`, with `origin_story_id` pointing at themselves and
+    depth 0. A database whose baseline already created the columns is left alone: on that path the
+    rows are created afterwards by the service, which sets these fields itself.
+
+    Existing nodes keep `derivation_permission = 'story_only'`, which is the ADD COLUMN default.
+    That is the point of the default: contributions written before the consent existed are not
+    retroactively licensed for derivation.
+
+    Every statement is also in SCHEMA, which is what a fresh install runs, and the parity test in
+    `test_email_migration.py` compares the two paths column by column.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS creator_grants (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            granted_at TEXT NOT NULL,
+            revoked_at TEXT,
+            note TEXT NOT NULL DEFAULT ''
+        )
+    """)
+    _create_index(
+        conn, "one_active_creator_grant_per_user", "creator_grants", "user_id",
+        unique=True, where="revoked_at IS NULL",
+    )
+    story_added = _add_missing_columns(conn, "stories", _STORIES_CREATOR_COLUMNS)
+    _add_missing_columns(conn, "nodes", _NODE_GOVERNANCE_COLUMNS)
+    if "status" in story_added:
+        conn.execute("UPDATE stories SET status = 'published'")
+    if "moderation_state" in story_added:
+        conn.execute("UPDATE stories SET moderation_state = 'active'")
+    if "derivation_kind" in story_added:
+        conn.execute("UPDATE stories SET derivation_kind = 'original'")
+    if "derivation_depth" in story_added:
+        conn.execute("UPDATE stories SET derivation_depth = 0")
+    if "origin_story_id" in story_added:
+        # Self-referential on purpose: an Original Story is its own origin, which is what makes
+        # "walk forked_from until it stops" terminate at the Story the line began in.
+        conn.execute("UPDATE stories SET origin_story_id = id")
+
+
+MIGRATIONS = (
+    (1, _baseline),
+    (2, _independent_routes),
+    (3, _email_verification),
+    (4, _event_type_check_removed),
+    (5, _event_id_dedup),
+    (6, _creator_and_story_lifecycle),
+)
 
 
 def decode_story(row: sqlite3.Row) -> dict:
