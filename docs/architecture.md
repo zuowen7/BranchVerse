@@ -7,20 +7,28 @@ and are not repeated here.
 
 ## Runtime shape
 
-One Vite bundle carries two entry modes. `main.ts` picks the component from `?mode=community`
-and mounts it; both modes ship in the same bundle, so a change to either one can break the
-other if it is not scoped.
+One Vite bundle serves the product through Vue Router. `main.ts` mounts a `RouterView`; the
+public routes (`/`, `/story/:storyId`, `/story/:storyId/read/:nodeId`, `/verify-email`,
+`/reset-password`) resolve to the server-backed app, and the local-first product is kept at
+`/lab` as a closed regression surface. The old `?mode=community` links still resolve, because
+they are what already-delivered verification and reset mail carries.
+
+The route table lives in `src/router.ts` and the URL shape in `src/routerPaths.ts`; both are
+pinned by `src/routerPaths.test.ts` rather than by a component that happens to mount.
 
 ```text
 index.html
-  └── src/main.ts                    picks the mode, imports all four stylesheets
-        ├── App.vue                  local-first product   (localStorage only)
-        └── CommunityApp.vue         community preview     (HTTP + localStorage for the outbox)
+  └── src/main.ts                    RouterView, imports all four stylesheets
+        ├── router.ts                public URLs; lazy components
+        │     ├── CommunityApp.vue   server-backed product   (HTTP + localStorage for outbox/draft)
+        │     └── App.vue            local-first product     (localStorage only), /lab
+        └── routerPaths.ts           path/query -> reader position
 
 server/  one uvicorn process, one SQLite file, --workers 1
   routers/    transport only, HTTP status carried by the error
   services/   sessions, access policy, publication rules, transactions
   repository/ SQL only, sharing service-owned transactions
+  main.py     mounts FrontendStaticFiles: assets are files, unknown routes fall back to index.html
 ```
 
 ## Layers and the dependency rule

@@ -454,6 +454,30 @@ SQLite build 是否包含 FTS5？
 
 如果部署 SQLite 不支持合适 tokenizer，先用小数据量的安全 LIKE fallback，也不要为了 v0.12 立刻部署独立搜索集群。
 
+### 8.3.1 Slice 0 capability 结论（已实测）
+
+`server/scripts/probe_search_support.py` 是这一步的可执行探测，跑在服务端实际使用的解释器上。
+
+在本仓库当前运行时（SQLite 3.45.3，`ENABLE_FTS5`）实测结果：
+
+~~~text
+CREATE VIRTUAL TABLE ... USING fts5(body, tokenize='trigram')   成功
+MATCH '不知何时'   → 命中
+MATCH '站台'       → 0 命中
+MATCH '空荡'       → 0 命中
+~~~
+
+即：**trigram tokenizer 存在，但对 2 个汉字的查询不命中**（trigram index 以 3 字符为窗口）。这正好验证了上一条“2 个汉字查询需要 LIKE fallback”的判断，而且是实测而不是推测。
+
+因此 Search 实现必须先满足：
+
+- `len(query) < 3`（按 Unicode 字符数，不是字节）走受限 LIKE fallback，并有结果上限；
+- `len(query) >= 3` 才交给 FTS5 trigram；
+- 两条路径都必须复用同一 visibility/moderation policy；
+- “站台 → 命中”这条 fixture 只能由 LIKE 路径满足，不能被写成 FTS5 断言。
+
+在另一个 SQLite build 上部署前，重新跑一次这个探测，而不是假设结论不变。
+
 ## 8.4 索引同步
 
 FTS 是派生索引，不是 source of truth。
@@ -869,6 +893,26 @@ Mobile/accessibility：Player keyboard、graph list fallback、focus、reduced m
 - production SQLite 是否支持 FTS5 + trigram；
 - 当前 StaticFiles 对 `/story/... /search /studio/...` direct reload 的行为；
 - 正式 Vue Router 上线时 CORS 是否需要 PATCH。
+
+### 当前答案（已实测，2026-09 本地运行时）
+
+可执行探测：
+
+- `server/scripts/probe_search_support.py` —— SQLite / FTS5 / trigram 能力；
+- `server/scripts/audit_narrative_shape.py --db <path>` —— 叙事形状与 schema 落地情况。
+
+| 问题 | 结论 | 证据 |
+| --- | --- | --- |
+| Canon node 多 Canon child | 本地与种子数据为 0 | `audit_narrative_shape.py` 的 `canon_forks` |
+| 最大 Story node 数 | `last-train` 3 个节点（种子数据） | 同上 `largest_story` |
+| 最大 branch depth | 1 | 同上 `max_branch_depth` |
+| 当前 Story 数 | 2（种子数据） | 同上 `stories` |
+| Variant schema | 由 Creator migration 落地（见 [creator-system-v0.11](creator-system-v0.11.md) §8） | 同上 `variant_schema_present` |
+| FTS5 + trigram | FTS5 存在、trigram 存在，但 **2 个汉字查询不命中**，必须走 LIKE fallback | §8.3.1 |
+| StaticFiles 对深链接 | 未知无扩展名前端路由回退 `index.html`；`/api`、`/health`、`/docs`、`/openapi.json` 不回退 | `server/tests/test_frontend_mount.py` |
+| CORS 是否需要 PATCH | 需要；已加入 `allow_methods` | `server/app/main.py` |
+
+结论：Immersive 的“连续播放”在当前数据上没有歧义（`canon_forks = 0`），但实现仍必须处理“多个 Canon child”的情况，因为它是数据允许的形态，而不是被约束禁止的。
 
 ## Slice 1 — Narrative Player shell
 

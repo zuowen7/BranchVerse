@@ -35,8 +35,13 @@ The repository includes:
 - portable `branchverse.story` JSON;
 - FastAPI + SQLite community backend;
 - public registration and server-owned password sessions;
+- email confirmation and password recovery (single-use, hashed, TTL'd tokens; a reset revokes every
+  existing session);
 - server-authoritative provenance, likes, plays and completions;
 - shared community preview at `/?mode=community`;
+- a formal Library and Reader at `/` and `/story/:storyId/read/:nodeId`, with shareable node
+  links and a production fallback that serves the app shell for any front-end route;
+- a Creator Studio at `/studio` for starting Original Stories, and CLI-gated Creator grants;
 - shared reader navigation, route choices and composer controls;
 - versioned, backed-up data migrations and retry-safe publication;
 - a durable publication outbox: a route that could not be sent waits in local storage and
@@ -73,8 +78,13 @@ uvicorn app.main:app --reload --port 8000
 Then open:
 
 ```text
-http://localhost:5173/?mode=community
+http://localhost:5173/
 ```
+
+That is the Library. A story opens at `/story/<storyId>`, and the node a reader is on is part of
+the address (`/story/<storyId>/read/<nodeId>`), so a node can be linked and reloaded. The
+local-first product moved to `/lab`; the old `?mode=community` form still works, because that is
+what verification and password-reset mail already sent.
 
 Swagger UI is available at `http://127.0.0.1:8000/docs` for local work. Set
 `BRANCHVERSE_DOCS_ENABLED=0` to remove `/docs`, `/redoc` and `/openapi.json`; that is
@@ -82,7 +92,7 @@ mandatory once `BRANCHVERSE_COOKIE_SECURE=1`, and startup is refused if both are
 
 The backend database defaults to `server/data/branchverse.db`. Two demo story worlds are seeded automatically on an empty database.
 
-Readers may browse public stories without an account; publishing, creating a story and liking require login. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the service, and set `BRANCHVERSE_COOKIE_SECURE=1` when serving over HTTPS. Sessions last 30 days.
+Readers may browse public stories without an account; publishing a route and liking require login. Starting a brand-new **Original Story** additionally requires a Creator grant, which is how the first creators are invited rather than a role anyone can claim — normal members may continue any published route and derive a **Variant** from a node whose story allows it. Grant and revoke with `python -m app.scripts.grant_creator --handle <handle> --note invite` (see [docs/creator-system-v0.11.md](docs/creator-system-v0.11.md)). A new Story begins as a private draft and appears in the catalogue only after it is published. Set `BRANCHVERSE_SESSION_SECRET` to a long random value before sharing the service, and set `BRANCHVERSE_COOKIE_SECURE=1` when serving over HTTPS. Sessions last 30 days.
 
 Registration and login are throttled per client address — 10 attempts per 60 seconds by default — and answer `429` with a `Retry-After` header once the budget is spent. Tune or disable with `BRANCHVERSE_AUTH_RATE_LIMIT_ATTEMPTS` and `BRANCHVERSE_AUTH_RATE_LIMIT_WINDOW_SECONDS`; behind a reverse proxy set `BRANCHVERSE_TRUST_PROXY=1` so the throttle keys on the real client rather than on the proxy. See [security hardening notes](docs/security-hardening.md).
 
@@ -90,7 +100,10 @@ The frontend defaults to same-origin `/api/v1`. Vite proxies `/api` and `/health
 
 `.env.example` documents both frontend and backend settings. Vite reads a root `.env` automatically; the backend reads process environment variables, not that file. See [server/README.md](server/README.md) for shell examples and migration recovery.
 
-Unlisted stories do not appear in the catalog and can be opened at `/?mode=community&story=STORY_ID` (optionally `&node=NODE_ID`). Private stories are visible only to their owner. Existing personal routes are visible only to their author, subject to story access; new personal routes are not enabled.
+Unlisted stories do not appear in the catalog and can be opened at `/story/STORY_ID` (optionally
+`/story/STORY_ID/read/NODE_ID`, or the older `/?mode=community&story=STORY_ID&node=NODE_ID`).
+Private stories are visible only to their owner. Existing personal routes are visible only to
+their author, subject to story access; new personal routes are not enabled.
 
 ## Why provenance matters
 
@@ -117,8 +130,11 @@ Existing IDs, prose, authors, likes and reading progress are preserved. Backend 
 
 ```text
 src/
-  App.vue               # original local-first product
-  CommunityApp.vue      # server-backed two-user preview
+  main.ts               # mounts the router
+  router.ts             # public URLs: library, story, node, verify, reset, /lab
+  routerPaths.ts        # path/query -> reader position, and the legacy shapes
+  App.vue               # local-first product, reached at /lab
+  CommunityApp.vue      # server-backed Library and Reader
   communityApi.ts       # typed API boundary
   community.css
   adapters/             # local storage and API domain adapters

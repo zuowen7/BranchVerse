@@ -1,6 +1,14 @@
 # BranchVerse v0.11 文本分支小说平台：前后端产品化规划
 
-> Status: **planned**
+> Status: **partly implemented**（Phase 0 完成；Phase 1 的正式入口、Phase 3 的 reader aggregate 与 Phase 5 的 event_id/漏斗已落地，见下方进度）
+>
+> 实现进度（对照 §27）：
+>
+> - ✅ **Phase 0 — Auth**：v0.10 的 account state / capabilities、两阶段注册、邮箱验证恢复、draft/pending action、password reset 均已实现（见 [account-flow-v0.10](account-flow-v0.10.md) 状态栏）。
+> - 🟡 **Phase 1 — 正式前端入口**：Vue Router 已引入，`/` 是 Library、`/story/:storyId/read/:nodeId` 是 Reader，当前节点进入 URL；`src/routerPaths.ts` 负责旧 query 形态兼容；生产 `FrontendStaticFiles` 对未知前端路由回退 `index.html`；正文 byline 显示 handle 而不是账号 UUID；`/lab` 已从主导航撤下。**未完成**：ReadingProgress v2（`visitedNodeIds`/mode）与 Phase 2 的正文布局细节。
+> - 🟡 **Phase 3 — Backend Reader API**：`GET /api/v1/stories/{story_id}/reader/{node_id}` 已实现，单事务返回 story/current/choices/lineage/branch_root + 批量 public author summary，复用 visibility policy，前端 reader 已改走它；`choice_select`、`story_open`、`draft_started`、`route_backtrack` 已进入客户端事件词汇且前端会真发（`src/composables/useCommunity.ts`，每次上报带 `event_id` 幂等键）。**未完成**：API 形态的 metrics 端点（当前只有 CLI）。
+> - 🟡 **Phase 5 — 埋点与运行监测**：`event_id` 幂等（migration 5 + 部分唯一索引 + `INSERT OR IGNORE`，跨 worker/重启有效）与 `app/product_metrics.py`（`python -m app.product_metrics`，3 条只读 SELECT，输出阅读/创作漏斗与 session 口径转化率）已落地。**未完成**：结构化 request log + `request_id`、外部 `/health` 监测、mail/backup 指标与告警。
+> - ⬜ **Phase 2 / 4 / 6**：正文布局收尾、Composer 产品化与真人内容测试未完成。
 >
 > Precondition: [v0.10 账号体系重构](account-flow-v0.10.md) 完成或至少完成注册两阶段、账号 capability 与 pending action 恢复。
 >
@@ -1926,28 +1934,28 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 
 ## Frontend
 
-- [ ] 正式首页不再出现 local/community 模式选择；
-- [ ] 正式 UI 不出现 API / SQLite / UUID / provenance 字段名；
-- [ ] Vue Router 支持首页、story、node、verify、reset；
-- [ ] 当前 node 有稳定可分享 URL；
-- [ ] 浏览器返回键行为正确；
-- [ ] 匿名可以完整阅读；
+- [x] 正式首页不再出现 local/community 模式选择；
+- [x] 正式 UI 不出现 API / SQLite / UUID / provenance 字段名；
+- [x] Vue Router 支持首页、story、node、verify、reset；
+- [x] 当前 node 有稳定可分享 URL；
+- [x] 浏览器返回键行为正确；
+- [x] 匿名可以完整阅读；
 - [ ] ReadingProgress 能恢复；
 - [ ] choice cards 能区分官方与社区路线；
-- [ ] 作者显示 handle，而不是 user UUID；
+- [x] 作者显示 handle，而不是 user UUID；
 - [ ] “从这里续写”流程可理解；
-- [ ] draft 刷新不丢；
-- [ ] v0.10 注册/验证完成后可以继续原发布动作；
-- [ ] mobile 阅读体验可用。
+- [x] draft 刷新不丢；
+- [x] v0.10 注册/验证完成后可以继续原发布动作；
+- [x] mobile 阅读体验可用。
 
 ## Backend
 
 - [ ] FastAPI + SQLite 保持单体；
 - [ ] narrative/provenance contract 不变；
-- [ ] reader aggregate endpoint 完成；
-- [ ] Node public output 有安全作者摘要；
-- [ ] reader endpoint 无 N+1；
-- [ ] choice_select 可记录；
+- [x] reader aggregate endpoint 完成；
+- [x] Node public output 有安全作者摘要；
+- [x] reader endpoint 无 N+1；
+- [x] choice_select 可记录；
 - [ ] 现有 rate limit / auth / visibility 不退化；
 - [ ] publication idempotency 不退化；
 - [ ] Railway Volume 数据持久化验证通过；
@@ -1956,9 +1964,9 @@ v0.11 上线前必须有至少一个“不是为了测试 API 写的故事”。
 ## Data / Operations
 
 - [ ] story_open / choice_select / branch_open / branch_publish 语义明确且有测试；
-- [ ] 匿名 session 能形成完整阅读路径；
-- [ ] product_metrics.py 能输出第一轮核心漏斗；
-- [ ] telemetry 失败不阻塞阅读；
+- [x] 匿名 session 能形成完整阅读路径；
+- [x] product_metrics.py 能输出第一轮核心漏斗；
+- [x] telemetry 失败不阻塞阅读；
 - [ ] /health 有外部监测；
 - [ ] 关键 5xx / mail failure / backup failure 有可发现路径；
 - [ ] 最新备份时间可检查；

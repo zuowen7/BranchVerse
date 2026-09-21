@@ -67,8 +67,19 @@ Railway 把它报成 **healthcheck failure**（指向网络问题，和真实原
 | `BRANCHVERSE_COOKIE_SECURE` | `1` | 强制登录 cookie 只走 HTTPS |
 | `BRANCHVERSE_SEED_DEMO` | `0` | 不塞演示故事，干净上线 |
 | `BRANCHVERSE_RESEND_API_KEY` | Resend 的 API key | **`COOKIE_SECURE=1` 时必填**，见下面第 3.5 步 |
-| `BRANCHVERSE_MAIL_FROM` | 例如 `BranchVerse <hi@你的域名>` | 确认邮件的发件人，必须属于配好 SPF/DKIM 的域名 |
-| `BRANCHVERSE_PUBLIC_URL` | `https://你的网址` | 确认邮件里的链接指向这里 |
+| `BRANCHVERSE_MAIL_FROM` | 例如 `BranchVerse <hi@你的域名>` | 确认邮件和重置邮件的发件人，必须属于配好 SPF/DKIM 的域名 |
+| `BRANCHVERSE_PUBLIC_URL` | `https://你的网址` | 确认邮件和重置邮件里的链接指向这里 |
+| `BRANCHVERSE_RESET_TOKEN_TTL_MINUTES` | 可省略，默认 `30` | 密码重置链接的有效期。比确认链接短得多，因为重置成功会撤销该账号全部登录状态 |
+
+> 创建「Original 作品」需要 Creator 资格（`POST /api/v1/stories` 对普通成员返回 `403 CREATOR_REQUIRED`）。
+> 普通成员仍然可以续写任何公开故事的路线，也可以从允许衍生的节点开启自己的 Variant。
+> 上线时用 CLI 邀请第一批 Creator：
+>
+> ```bash
+> cd server
+> python -m app.scripts.grant_creator --handle <用户名> --note invite
+> python -m app.scripts.revoke_creator --handle <用户名> --note revoked
+> ```
 
 生成密钥（你自己电脑上跑，复制结果）：
 
@@ -117,10 +128,16 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 - [ ] `"ok": true` → 服务活着
 - [ ] `version` 和你打的 tag 对得上 → 部署的确实是那一版
 
-然后打开 `https://你的网址/?mode=community` —— 这是社区版入口。
+然后打开 `https://你的网址/` —— 这是正式入口（Library）。也可以直接用
+`https://你的网址/?mode=community`，旧形态仍然可用。
 在里面注册一个账号，**去邮箱点确认链接**，再发一条路线，**然后刷新页面**，确认它还在。
 这一步同时在验证「服务能读写数据库」「持久卷真的挂上了」和「确认邮件真的发得出去」。
 如果注册成功但收不到邮件，先看垃圾邮件箱，再回第 3.5 步检查 SPF/DKIM。
+
+顺手验证两条深链接：随便进一个故事、点一个选项，地址栏应该变成
+`/story/<storyId>/read/<nodeId>`，直接刷新这个地址要能打开同一段剧情，
+浏览器返回键要回到上一个节点。再点一次「忘记密码？」，确认重置邮件能收到，
+并且旧密码立刻失效（重置会撤销该账号的全部 session）。
 
 本地可以先跑一遍同一条链，不用邮箱也不用碰线上：
 
@@ -132,6 +149,16 @@ python -m scripts.smoke_live_server
 它会自己起一个服务（独立进程、真 socket、临时数据库），走完
 「注册 → 发布被拒 → 从控制台取确认链接 → 确认 → 同一条请求发布成功 → 陌生人能读到」，
 最后打印 `N/N checks passed`，退出码就是结论。检查项少了一项，或者输出断在半路，都算失败。
+
+Creator / Variant 这一层另有一个进程内烟测，不需要起服务：
+
+```bash
+cd server
+PYTHONPATH=. python scripts/smoke_creator_flow.py
+```
+
+它验证「普通成员被拒 → 授予 Creator → 建出草稿 → 草稿不进 catalog 且陌生人 404 →
+空作品不能发布 → 补上开篇后可发布 → reader 聚合可读」。
 
 ---
 
@@ -176,8 +203,8 @@ python -m scripts.smoke_live_server
   真要防后者，得把备份复制到别的地方。
 - **发布有限流，但只按账号算。** 发布路线和创建故事共用一个预算（默认 5 分钟 20 次），
   按账号计。它挡不住「注册很多账号来绕过预算」—— 那只能靠注册限流和边缘防护。
-- **没有找回密码、改邮箱、内容审核、角色权限。** 邮箱验证已经有了，但它只证明地址真实，
-  不证明地址背后是人。
+- **没有改邮箱、内容审核、角色权限。** 邮箱验证和找回密码已经有了；找回来的只是登录凭证，
+  仍然不证明地址背后是人。
 - **有人要求删号时，你得自己动手。** 命令已经有了：
   `cd server && python -m scripts.delete_account <handle>`。
   它会删掉邮箱、密码、登录状态和点赞，但**保留他发布过的路线**（作者改成匿名 `@deleted`）——

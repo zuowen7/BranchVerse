@@ -1,6 +1,6 @@
 # BranchVerse v0.10 账号体系重构规划
 
-> Status: planned（§18 的 Slice 1／2／4／5 已实现，见下方进度；Slice 3／6／7 未开始）
+> Status: planned（§18 的 Slice 1／2／4／5／6 已实现，见下方进度；Slice 3／7 未开始）
 >
 > 实现进度（对照 §18）：
 >
@@ -10,7 +10,7 @@
 >   - 附带改动：访客现在可以先写草稿，发布时才要求账号。不放开这一条，§2.2 与 §22 的验收路径走不通（服务端仍然拒绝未登录发布）。
 > - ✅ **Slice 5 — 跨标签同步与持久化**：`src/authSignals.ts`（BroadcastChannel＋storage event＋focus）、`src/draftStorage.ts`、`src/pendingActionStorage.ts`，两者都用 sessionStorage；恢复恰好一次由「同步消费 pendingAction」保证。
 > - ⬜ **Slice 3 — 抽出 useAuth**：尚未拆，auth 行为仍在 `useCommunity` 内。
-> - ⬜ **Slice 6 — 忘记密码 / 重置**：未开始。
+> - ✅ **Slice 6 — 忘记密码 / 重置**：`POST /api/v1/auth/request-password-reset`（始终 202、独立限流 action key）、`POST /api/v1/auth/reset-password`（purpose=reset、单次、TTL 默认 30min、成功后撤销该用户全部 session、不自动建 session），复用 `email_tokens` 无新增表；前端 `AuthView` 增加 `forgot-password` / `reset-password`，识别 `/reset-password?token=...` 与旧 `?reset=...` 两种形态。测试：`server/tests/test_password_reset.py`。
 > - ⬜ **Slice 7 — 清理、文档、Railway 回归**：未开始。
 >
 > Scope: 账号注册、邮箱验证、登录、找回密码、跨标签页状态同步、待执行动作恢复。
@@ -1302,11 +1302,15 @@ register
 
 ## Slice 6 — password reset
 
-- request endpoint；
-- reset endpoint；
-- email template；
-- frontend forgot/reset views；
-- revoke sessions。
+已实现。复用 `email_tokens`，没有新增表，也没有破坏性 migration。
+
+- request endpoint：`POST /api/v1/auth/request-password-reset`，无论地址是否存在都返回 202，只对存在的地址发信；限流 action key 独立于 verification resend。
+- reset endpoint：`POST /api/v1/auth/reset-password`，校验 purpose=reset、未使用、未过期、对应当前 email，更新 Argon2 hash、原子 consume token、删除该用户全部 session，且不自动创建 session。
+- email template：`mailer.send_password_reset`，链接为 `/?mode=community&reset-password=<token>`（v0.10 形态）；`/reset-password?token=...` 与旧 `?reset=...` 由前端 `routerPaths.tokenFrom` 一并承接。
+- frontend forgot/reset views：`AuthView` 的 `forgot-password` / `reset-password` 两个分支，登录页有「忘记密码？」入口。
+- revoke sessions：`AccountRepository.revoke_sessions`。
+- TTL：`BRANCHVERSE_RESET_TOKEN_TTL_MINUTES`，默认 30 分钟。
+- 测试：`server/tests/test_password_reset.py`（枚举防护、单次使用、过期、换邮箱失效、撤销全部 session、purpose 隔离、邮件故障不影响账号）。
 
 ## Slice 7 — 清理旧逻辑 / 文档 / Railway 回归
 
@@ -1400,9 +1404,9 @@ v0.10 只有在下面全部成立时才算完成：
 - [ ] 验证后原发布动作最多执行一次；
 - [ ] composer draft 能跨验证/刷新保留；
 - [ ] 提供“我已完成验证”的手动恢复按钮；
-- [ ] 支持 request password reset；
-- [ ] reset token 短期、单次、purpose 隔离；
-- [ ] reset 后旧 session 全部失效；
+- [x] 支持 request password reset；
+- [x] reset token 短期、单次、purpose 隔离；
+- [x] reset 后旧 session 全部失效；
 - [ ] 所有账号相关错误不新增枚举泄露；
 - [ ] 现有 Argon2 / rate limit / bot check / honeypot / secure cookie 不退化；
 - [ ] CI 全绿；

@@ -1,6 +1,14 @@
 # BranchVerse v0.11 Creator / Story World 子系统规划
 
-> Status: **planned**
+> Status: **partly implemented**（后端 Slice 1–3 与前端 Slice 4 的最小闭环已落地，见 §30）
+>
+> 实现进度（对照 §30）：
+>
+> - 🟡 **Slice 1 — Capability split**：`can_create_original_story` 由 `creator_grants` 决定，`POST /stories` 只对活跃 Creator 开放（否则 `403 CREATOR_REQUIRED`），`can_derive_story` 与发布能力分离。
+> - 🟡 **Slice 2 — Story lifecycle**：`stories.status` / `branch_policy` / `derivation_policy` / `moderation_state` / `derivation_kind` / `forked_from_*` / `origin_story_id` / `derivation_depth` 与 `nodes.moderation_state` / `derivation_permission` 由新 migration 落地，现有 Story 回填为 `published`；新建 Story 是 `draft`。
+> - 🟡 **Slice 3 — Story derivation + Studio API**：`POST /stories/{id}/derive`、`PATCH /stories/{id}`、`POST /stories/{id}/publish|archive`、`PATCH /stories/{id}/branch-policy|derivation-policy`、`GET /studio/stories`、`GET /stories/{id}/lineage`、`GET /creator/me`。
+> - 🟡 **Slice 4 — Studio 前端**：`/studio`（`src/StudioView.vue`）有登录、非 Creator 说明、创建草稿与发布；Library 只在 `can_create_original_story` 为真时显示「创作中心」入口。**未完成**：Canon tree / metadata 编辑 / Preview / Publish checklist。
+> - ⬜ **Slice 5 / 6**：Creator application 与 Creator analytics 未开始（第一阶段仍用 CLI 邀请）。
 >
 > Parent plan: [文本分支小说平台前后端产品化规划](text-platform-v0.11.md)
 >
