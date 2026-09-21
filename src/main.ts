@@ -1,23 +1,11 @@
-import { createApp } from 'vue'
-import App from './App.vue'
+import { createApp, h } from 'vue'
+import { router } from './router'
+import { RouterView } from 'vue-router'
 import './style.css'
 import './studio.css'
 import './platform.css'
 
-/**
- * The local product is the default mode, so it stays statically imported and paints without
- * waiting for a chunk. The community mode is imported on demand, which keeps community.css
- * out of the default path entirely - the split is structural rather than a scoping
- * convention that a future selector can quietly break.
- *
- * CommunityApp imports its own stylesheet; nothing else does.
- */
-const mode = new URLSearchParams(window.location.search).get('mode')
-
-if (mode === 'community') {
-  void import('./CommunityApp.vue').then(({ default: CommunityApp }) => {
-    createApp(CommunityApp).mount('#app')
-  })
-} else {
-  createApp(App).mount('#app')
-}
+// The server-backed Library is the public entry point. The local-first lab remains available at
+// /lab for regression work and experiments, while old ?mode=community links continue to resolve
+// through the root route.
+createApp({ render: () => h(RouterView) }).use(router).mount('#app')
