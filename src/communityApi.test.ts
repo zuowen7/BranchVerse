@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  ApiError, communityApiBase, createRemoteBranch, getCommunityUser, listRemoteNodes,
-  loginCommunityUser, recordRemoteEvent, registerCommunityUser, requestVerificationEmail, verifyCommunityEmail,
+  ApiError, communityApiBase, createRemoteBranch, createRemoteStory, deriveRemoteStory,
+  getCommunityUser, getRemoteReader, listRemoteNodes, loginCommunityUser, recordRemoteEvent,
+  registerCommunityUser, requestPasswordReset, requestVerificationEmail, resetCommunityPassword,
+  verifyCommunityEmail,
 } from './communityApi'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -85,6 +87,55 @@ describe('API boundary', () => {
     expect(body(0)).toEqual({ email: 'reader@example.com' })
     expect(fetcher.mock.calls[1][0]).toBe('/api/v1/auth/verify')
     expect(body(1)).toEqual({ token: 'a-token' })
+  })
+
+  it('keeps password recovery on its own routes, separate from verification', async () => {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+    await requestPasswordReset('reader@example.com')
+    await resetCommunityPassword('a-reset-token', 'a-long-new-password')
+
+    const body = (index: number) => JSON.parse(fetcher.mock.calls[index][1]?.body as string)
+    // The two flows share a token table on the server but never a route: a reset request must not
+    // be able to spend, or be answered by, the verification endpoint.
+    expect(fetcher.mock.calls[0][0]).toBe('/api/v1/auth/request-password-reset')
+    expect(body(0)).toEqual({ email: 'reader@example.com' })
+    expect(fetcher.mock.calls[1][0]).toBe('/api/v1/auth/reset-password')
+    expect(body(1)).toEqual({ token: 'a-reset-token', password: 'a-long-new-password' })
+  })
+
+  it('reads a whole reader position from one aggregate request', async () => {
+    const payload = {
+      story: { id: 'world' }, current_node: { id: 'station' }, choices: [], lineage: [],
+      branch_root: null, authors: [],
+    }
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(payload)))
+    vi.stubGlobal('fetch', fetcher)
+
+    // One request rather than one per node: the reader's navigation is the hot path, and an
+    // N+1 here is paid on every choice a reader takes.
+    expect(await getRemoteReader('world', 'station')).toEqual(payload)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls[0][0]).toBe('/api/v1/stories/world/reader/station')
+  })
+
+  it('lets the server own Story identity, and keeps Original and Variant apart', async () => {
+    const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetcher)
+
+    await createRemoteStory({ title: '没有驶来的列车', tags: ['雨夜'] })
+    await deriveRemoteStory('last-train', { sourceNodeId: 'station', title: '另一个世界' })
+
+    const body = (index: number) => JSON.parse(fetcher.mock.calls[index][1]?.body as string)
+    expect(fetcher.mock.calls[0][0]).toBe('/api/v1/stories')
+    // No client-chosen id: the server generates it, so a slug cannot be squatted and two creators
+    // cannot race for one Story id.
+    expect(body(0)).not.toHaveProperty('id')
+    expect(body(0)).toMatchObject({ title: '没有驶来的列车', subtitle: '', description: '', tags: ['雨夜'] })
+    expect(fetcher.mock.calls[1][0]).toBe('/api/v1/stories/last-train/derive')
+    expect(body(1)).toMatchObject({ source_node_id: 'station', title: '另一个世界' })
+    // Deriving is not copying: the request names one source node and no nodes of its own.
+    expect(body(1)).not.toHaveProperty('nodes')
   })
 
   it('reports validation text without echoing the invalid password input', async () => {

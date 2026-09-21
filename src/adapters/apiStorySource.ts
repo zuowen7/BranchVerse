@@ -1,5 +1,5 @@
 import {
-  createRemoteBranch, getRemoteLineage, getRemoteNode, getRemoteStory,
+  createRemoteBranch, getRemoteLineage, getRemoteNode, getRemoteReader, getRemoteStory,
   listRemoteNodes, listRemoteStories, recordRemoteEvent, setRemoteLike,
   getCommunityUser, loginCommunityUser, registerCommunityUser, logoutCommunityUser,
   requestVerificationEmail, verifyCommunityEmail,
@@ -55,6 +55,27 @@ export const apiStorySource: StoryDataSource & { getStory(id: string): Promise<S
     return nodeFromApi(node)
   },
   listChoices: async (storyId, parentId, ranking) => (await listRemoteNodes(storyId, ranking, parentId)).map(nodeFromApi),
+  getReader: async (storyId: string, nodeId: string, _ranking) => {
+    const data = await getRemoteReader(storyId, nodeId)
+    // The aggregate carries a public author summary so the reader can show a handle instead of the
+    // account id. `author_id` is the wire's internal key; a reader has never had a name for it, and
+    // showing one turns the byline into a UUID.
+    const names = new Map(data.authors.map(author => [author.id, `@${author.handle}`]))
+    const node = (raw: RemoteNode): StoryNode => {
+      const mapped = nodeFromApi(raw)
+      return { ...mapped, author: names.get(mapped.authorId ?? '') ?? '匿名读者' }
+    }
+    return {
+      story: storyFromApi(data.story),
+      node: node(data.current_node),
+      choices: data.choices.map(node),
+      origin: {
+        node: node(data.current_node),
+        ancestors: data.lineage.map(node),
+        branchRoot: data.branch_root ? node(data.branch_root) : null,
+      },
+    }
+  },
   getLineage: async (storyId, nodeId) => {
     const data = await getRemoteLineage(nodeId)
     if (data.node.story_id !== storyId) throw new Error('来源不属于当前故事。')

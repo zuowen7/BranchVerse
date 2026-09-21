@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ComposerFields from './components/ComposerFields.vue'
 import RouteChoices from './components/RouteChoices.vue'
 import { useCommunity } from './composables/useCommunity'
+import { readerPath, readerTarget } from './routerPaths'
 import { HONEYPOT_FIELD } from './composables/useBotCheck'
 /* Owned here, not by main.ts, so the local product never downloads it. main.ts loads this
    component on demand for that reason. The .community-page scoping in architecture.test.ts
@@ -10,6 +12,8 @@ import { HONEYPOT_FIELD } from './composables/useBotCheck'
 import './community.css'
 
 const RETRY_TICK_MS = 30_000
+const route = useRoute()
+const router = useRouter()
 
 const {
   user, capabilities, online, busy, navigating, publishing, liking, authBusy, authOpen, authView, authError, authDraft,
@@ -44,15 +48,37 @@ const railLabel = computed(() => activeStory.value?.title ?? '')
 const routeKicker = computed(() =>
   current.value?.kind === 'canon' ? '官方路线' : `社区路线 · 深度 D${current.value?.provenance?.depth ?? 1}`)
 
+function routeSearch() {
+  const params = new URLSearchParams(window.location.search)
+  const target = readerTarget(route)
+  if (target.storyId) params.set('story', target.storyId)
+  if (target.nodeId) params.set('node', target.nodeId)
+  return params.toString() ? `?${params.toString()}` : ''
+}
+
+function syncReaderUrl() {
+  if (!activeStory.value || !current.value) return
+  const path = readerPath(activeStory.value.id, current.value.id)
+  if (window.location.pathname !== path) void router.replace(path)
+}
+
 async function onConnectivity() {
   await refreshConnectivity()
   // bootstrap() returns early while the API is unreachable, so a recovered connection also
   // needs the catalog it never managed to load.
-  if (online.value && !stories.value.length) await bootstrap(window.location.search)
+  if (online.value && !stories.value.length) await bootstrap(routeSearch())
 }
 
+function submitAuthForm() {
+  // The modal's fields are already in `authDraft`; the submit event is not an identifier, so it is
+  // dropped here rather than being passed on as one.
+  void submitAuth()
+}
+
+watch([activeStory, current], syncReaderUrl)
+
 onMounted(() => {
-  void bootstrap(window.location.search)
+  void bootstrap(routeSearch())
   window.addEventListener('online', onConnectivity)
   window.addEventListener('offline', onConnectivity)
   tick = window.setInterval(() => void flushOutbox(), RETRY_TICK_MS)
@@ -68,26 +94,30 @@ onUnmounted(() => {
 <template>
   <main class="community-page">
     <header class="community-nav">
-      <a class="community-brand" href="/">
+      <RouterLink class="community-brand" to="/">
         <b>BranchVerse</b>
-        <small>COMMUNITY · 每个选择，都是新的故事。</small>
-      </a>
-      <div class="community-nav-tools">
-        <span :class="['api-status', { online }]">{{ online ? 'API ONLINE' : 'API OFFLINE' }}</span>
-        <a href="/">本地 Demo</a>
-      </div>
+        <small>每个选择，都是新的故事。</small>
+      </RouterLink>
+      <nav class="community-nav-tools">
+        <RouterLink to="/">作品库</RouterLink>
+        <!-- Shown only when the server says this account may start an Original Story. Letting
+             everyone click into a room they cannot use is the same dead end as offering the form. -->
+        <RouterLink v-if="capabilities.can_create_original_story" to="/studio">创作中心</RouterLink>
+        <button v-if="user" type="button" @click="logout">退出登录</button>
+        <button v-else type="button" @click="requestLogin()">登录或注册</button>
+      </nav>
     </header>
 
     <section class="community-shell">
       <div v-if="!activeStory" class="community-edition">
-        <span>SERVER-BACKED COMMUNITY PREVIEW</span>
-        <span><i></i>v0.7 · 共享世界</span>
+        <span>作品库 · LIBRARY</span>
+        <span><i></i>{{ stories.length }} 个世界</span>
       </div>
 
       <div v-if="!activeStory" class="community-cover">
-        <p class="chapter-kicker"><i class="mark"></i>COMMUNITY CANON</p>
-        <h1>现在，两台电脑可以共同创造同一个故事世界。</h1>
-        <p class="community-lede">用户、分支来源、点赞、试玩与完读都写进 SQLite。关掉浏览器再打开，社区数据仍然存在。</p>
+        <p class="chapter-kicker"><i class="mark"></i>开始阅读</p>
+        <h1>读到一个岔路口，你可以选一条路走下去，也可以从那里写出自己的那一条。</h1>
+        <p class="community-lede">每个故事由很多段可选剧情组成，有的出自官方，有的出自读者。读完一段就选下一步，走错了随时回到上一个岔路口。</p>
         <div class="community-message">{{ message }}</div>
       </div>
 
@@ -109,10 +139,10 @@ onUnmounted(() => {
       <template v-else-if="online">
         <section v-if="!activeStory" class="community-panel identity-panel">
           <div>
-            <small>COMMUNITY ACCOUNT</small>
-            <h2>{{ user ? `@${user.handle}` : '访客浏览' }}</h2>
+            <small>你的账号</small>
+            <h2>{{ user ? `@${user.handle}` : '访客阅读' }}</h2>
             <p v-if="user">{{ user.displayName }} · 已登录</p>
-            <p v-else>登录后即可发布路线和点赞。</p>
+            <p v-else>不登录也能完整阅读；登录后可以点赞，也可以续写自己的路线。</p>
             <p v-if="needsVerification" class="verify-state">
               邮箱 {{ accountEmail }} 尚未确认：可以继续阅读，确认后才能发布路线。
             </p>
@@ -193,7 +223,7 @@ onUnmounted(() => {
                 <p class="chapter-kicker"><i class="mark"></i>{{ routeKicker }}</p>
                 <h1>{{ current.title }}</h1>
                 <p class="chapter-time">
-                  <span>@{{ current.authorId }}</span>
+                  <span>{{ current.author }}</span>
                   <span>{{ path.length - 1 }} 次选择</span>
                   <span>▶ {{ current.plays }} 次试玩</span>
                 </p>
@@ -276,7 +306,7 @@ onUnmounted(() => {
     </div>
 
     <div v-if="authOpen" class="community-overlay" @click.self="cancelLogin">
-      <form class="community-composer auth-form" role="dialog" aria-modal="true" aria-label="社区账号" @submit.prevent="submitAuth">
+      <form class="community-composer auth-form" role="dialog" aria-modal="true" aria-label="社区账号" @submit.prevent="submitAuthForm">
         <button class="close" type="button" :disabled="authBusy || botCheckPending" @click="cancelLogin">×</button>
         <small>COMMUNITY ACCOUNT</small>
         <!-- Registering no longer ends at "signed in": the account exists and the session is
@@ -289,6 +319,16 @@ onUnmounted(() => {
           <p v-if="pendingAction?.type === 'publish'">确认后会继续发布你刚才写的路线，草稿一直留着。</p>
           <p v-else-if="pendingAction">确认后会继续你刚才的操作。</p>
           <p v-else>确认前可以正常阅读和点赞。</p>
+        </template>
+        <template v-else-if="authView === 'forgot-password'">
+          <h2>找回密码</h2>
+          <p>输入注册邮箱，我们会发送密码重置链接。</p>
+          <label>注册邮箱<input v-model="authDraft.email" type="email" maxlength="254" required autocomplete="email" /></label>
+        </template>
+        <template v-else-if="authView === 'reset-password'">
+          <h2>设置新密码</h2>
+          <p>重置链接有效期为 30 分钟，使用一次后立即失效。</p>
+          <label>新密码<input v-model="authDraft.resetPassword" type="password" minlength="8" maxlength="128" required autocomplete="new-password" /></label>
         </template>
         <template v-else>
           <h2>{{ authView === 'login' ? '登录社区' : '创建社区账号' }}</h2>
@@ -337,7 +377,13 @@ onUnmounted(() => {
         </template>
         <p v-if="authError" role="alert">{{ authError }}</p>
         <p v-if="botCheckProblem" role="alert">{{ botCheckProblem }}</p>
-        <template v-if="authView === 'verify-email'">
+        <template v-if="authView === 'forgot-password' || authView === 'reset-password'">
+          <button class="button-ink publish" type="submit" :disabled="authBusy">
+            {{ authBusy ? '正在提交…' : authView === 'forgot-password' ? '发送重置链接' : '更新密码' }}<span>→</span>
+          </button>
+          <button class="auth-switch" type="button" :disabled="authBusy" @click="authView = 'login'">返回登录</button>
+        </template>
+        <template v-else-if="authView === 'verify-email'">
           <button class="button-ink publish" type="button" :disabled="authBusy" @click="confirmEmailDone">
             {{ authBusy ? '正在检查…' : '我已完成验证' }}<span>→</span>
           </button>
@@ -352,7 +398,8 @@ onUnmounted(() => {
           <button class="button-ink publish" type="submit" :disabled="authBusy || botCheckPending">
             {{ botCheckPending ? '请在验证组件中完成验证…' : authView === 'login' ? '登录' : '创建账号' }}<span>→</span>
           </button>
-          <button class="auth-switch" type="button" :disabled="authBusy || botCheckPending" @click="authView = authView === 'login' ? 'register' : 'login'">
+          <button v-if="authView === 'login'" class="auth-switch" type="button" :disabled="authBusy || botCheckPending" @click="authView = 'forgot-password'">忘记密码？</button>
+           <button class="auth-switch" type="button" :disabled="authBusy || botCheckPending" @click="authView = authView === 'login' ? 'register' : 'login'">
             {{ authView === 'login' ? '没有账号？创建一个' : '已有账号？去登录' }}
           </button>
         </template>

@@ -55,11 +55,10 @@
 .community-page .community-brand b  { font-family: Georgia, "Times New Roman", serif; font-size: 24px; font-weight: 600; letter-spacing: -.7px; line-height: 1.05; }
 .community-page .community-brand small  { font-size: 10px; letter-spacing: 1.8px; color: var(--muted); }
 .community-page .community-nav-tools  { display: flex; align-items: center; gap: 30px; font-size: 11px; }
-.community-page .community-nav-tools a  { text-decoration: none; border-bottom: 1px solid var(--ink); padding-bottom: 3px; }
-.community-page .community-nav-tools a:hover  { color: var(--red); border-color: var(--red); }
-.community-page .api-status  { display: inline-flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: 1.4px; color: var(--muted); }
-.community-page .api-status::before  { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--line); }
-.community-page .api-status.online::before  { background: var(--red); }
+.community-page .community-nav-tools a,
+.community-page .community-nav-tools button  { text-decoration: none; border-bottom: 1px solid var(--ink); padding: 0 0 3px; font-size: 11px; }
+.community-page .community-nav-tools a:hover,
+.community-page .community-nav-tools button:hover  { color: var(--red); border-color: var(--red); }
 
 /* ---------- shell, edition line, cover ---------- */
 

@@ -1,10 +1,10 @@
 import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
 import { apiStorySource, communityAuth } from '../adapters/apiStorySource'
-import { ApiError, checkCommunityApi, type BotCheckAnswer } from '../communityApi'
+import { ApiError, checkCommunityApi, requestPasswordReset, resetCommunityPassword, type BotCheckAnswer } from '../communityApi'
 import { clearDraft, loadDraft, saveDraft, type SavedDraft } from '../draftStorage'
 import { loadPendingAction, savePendingAction } from '../pendingActionStorage'
 import { createAuthSignals, type AuthSignalReason, type AuthSignals } from '../authSignals'
-import type { PublishRoute, StoryDataSource, StoryLineage } from '../domain/dataSource'
+import type { PublishRoute, ReadingEvent, StoryDataSource, StoryLineage } from '../domain/dataSource'
 import {
   classifyFailure, createQueuedPublication, heldForOtherAccounts, queuePublication,
   readyFor, recordAttempt, removePublication, revivePublication, type Outbox,
@@ -22,7 +22,7 @@ import { useReader } from './useReader'
  * cannot say "waiting for a link" without inventing a fourth combination of booleans somewhere
  * else. The password-reset views join this union with the reset slice.
  */
-type AuthView = 'login' | 'register' | 'verify-email'
+type AuthView = 'login' | 'register' | 'verify-email' | 'forgot-password' | 'reset-password'
 
 /** The slice of the auth adapter this composable drives, so a test can fake only what is called. */
 export interface CommunityAuth {
@@ -88,7 +88,8 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   // `identifier` is the login field and carries either credential; `handle` is the name being
   // created at registration. They are separate fields because they are separate questions, and
   // the mode decides which one the form asks - see CommunityApp's account form.
-  const authDraft = reactive({ identifier: '', handle: '', displayName: '', email: '', password: '', companyWebsite: '' })
+  const authDraft = reactive({ identifier: '', handle: '', displayName: '', email: '', password: '', resetPassword: '', companyWebsite: '' })
+  const resetToken = ref('')
   const verifyNotice = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const verifying = ref(false)
   const resendState = ref<'idle' | 'sending' | 'sent'>('idle')
@@ -124,6 +125,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   const sessionId = newKey()
   let generation = 0
   let publishAttempt: { signature: string; key: string } | null = null
+  let draftStarted: string | null = null
 
   const errorText = (error: unknown) => error instanceof Error ? error.message : '操作失败，请稍后重试。'
   const failureKind = (error: unknown) => classifyFailure(error instanceof ApiError ? error.status : null)
@@ -232,10 +234,11 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
   }
 
   async function read(storyId: string, nodeId: string) {
+    if (source.getReader) return source.getReader(storyId, nodeId, ranking.value)
     const [node, choices, origin] = await Promise.all([
       source.getNode(storyId, nodeId), source.listChoices(storyId, nodeId, ranking.value), source.getLineage(storyId, nodeId),
     ])
-    return { node, choices, origin }
+    return { story: activeStory.value!, node, choices, origin }
   }
 
   function apply(data: Awaited<ReturnType<typeof read>>) {
@@ -244,12 +247,37 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     lineage.value = data.origin
   }
 
+  /** Report one reading event, and never let the report decide whether reading works.
+   *
+   * Every event carries its own key, so a retry after a lost response is not a second event: the
+   * server keeps a partial unique index on `event_id` and answers the stored row. Telemetry still
+   * cannot block navigation - the caller does not await it - and a failure is swallowed rather than
+   * surfaced, because a reader who cannot send a metric has still read the page.
+   */
+  function reportEvent(input: Omit<ReadingEvent, 'sessionId' | 'eventId'>) {
+    // `Promise.resolve` because the data-source contract is `MaybePromise`: the local adapter
+    // reports synchronously, and a reporter that assumed a promise would throw on it.
+    void Promise.resolve(source.events({ ...input, sessionId, eventId: newKey() }))
+      .catch(() => { /* Reading remains available when telemetry cannot be delivered. */ })
+  }
+
   async function recordVisit(node: StoryNode, storyId: string) {
     try {
-      await source.events({ storyId, nodeId: node.id, eventType: 'play', sessionId })
-      if (node.ending) await source.events({ storyId, nodeId: node.id, eventType: 'complete', sessionId })
+      await source.events({ storyId, nodeId: node.id, eventType: 'play', sessionId, eventId: newKey() })
+      if (node.ending) await source.events({ storyId, nodeId: node.id, eventType: 'complete', sessionId, eventId: newKey() })
     } catch { /* Reading remains available when telemetry cannot be delivered. */ }
   }
+
+  // `draft_started` is "the reader began writing here", recorded once per node rather than once per
+  // keystroke: the first body character is a decision, the second is typing. Keyed by node, so
+  // returning to a different node and writing there is a second start - which is what it is - and
+  // the key is never cleared, so one draft cannot be counted twice however long it is edited.
+  watch([composerOpen, composerContext, () => draft.body], () => {
+    const context = composerContext.value
+    if (!composerOpen.value || !context || !draft.body.trim() || draftStarted === context.node.id) return
+    draftStarted = context.node.id
+    reportEvent({ storyId: context.storyId, nodeId: context.node.id, eventType: 'draft_started' })
+  })
 
   async function refreshCurrent() {
     if (!activeStory.value || !reader.currentId.value) return
@@ -271,6 +299,9 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       activeStory.value = story
       reader.openStory(story.id, nodeId)
       apply(data)
+      // The funnel starts here rather than at "a card was rendered in the library": entering a
+      // story is the reader's decision, and it is the denominator every later rate divides by.
+      reportEvent({ storyId: story.id, nodeId: data.node.id, eventType: 'story_open' })
       void recordVisit(data.node, story.id)
     } catch (error) { failed(error) }
     finally { if (token === generation) navigating.value = false }
@@ -287,6 +318,12 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
       if (backwards) reader.back()
       else reader.visit(data.node)
       apply(data)
+      // A deliberate step back is not the same reader as one who chose a route: keeping them apart
+      // is what lets the funnel answer "did anyone explore a second branch" without guessing.
+      reportEvent({
+        storyId, nodeId: data.node.id,
+        eventType: backwards ? 'route_backtrack' : 'choice_select',
+      })
       void recordVisit(data.node, storyId)
     } catch (error) { failed(error) }
     finally { if (token === generation) navigating.value = false }
@@ -360,7 +397,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     // on - impossible to walk at all.
     if (composerContext.value?.node.id !== context.node.id) publishAttempt = null
     composer.show(context)
-    void Promise.resolve(source.events({ storyId: context.storyId, nodeId: context.node.id, eventType: 'branch_open', sessionId })).catch(() => undefined)
+    reportEvent({ storyId: context.storyId, nodeId: context.node.id, eventType: 'branch_open' })
   }
 
   async function publishBranch() {
@@ -401,8 +438,37 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     await visit(created)
   }
 
-  async function submitAuth() {
+  async function submitAuth(identifier?: string, password?: string) {
     if (authBusy.value) return
+    // The community modal posts its own fields; a second surface (Studio) asks for the same
+    // sign-in in its own layout and passes the two values straight in. The view is chosen by the
+    // caller either way, so this stays the one place that knows how to sign in.
+    if (identifier !== undefined) authDraft.identifier = identifier
+    if (password !== undefined) authDraft.password = password
+    if (authView.value === 'forgot-password') {
+      authBusy.value = true
+      authError.value = ''
+      try {
+        await requestPasswordReset(authDraft.email.trim())
+        message.value = '如果这个邮箱注册过 BranchVerse，我们会向它发送重置邮件。'
+        authView.value = 'login'
+      } catch (error) { authError.value = errorText(error) }
+      finally { authBusy.value = false }
+      return
+    }
+    if (authView.value === 'reset-password') {
+      authBusy.value = true
+      authError.value = ''
+      try {
+        await resetCommunityPassword(resetToken.value, authDraft.resetPassword)
+        authDraft.resetPassword = ''
+        resetToken.value = ''
+        authView.value = 'login'
+        message.value = '密码已更新，请重新登录。'
+      } catch (error) { authError.value = errorText(error) }
+      finally { authBusy.value = false }
+      return
+    }
     if (authView.value !== 'login' && authView.value !== 'register') return
     authBusy.value = true
     authError.value = ''
@@ -661,6 +727,12 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
     busy.value = true
     const params = new URLSearchParams(search)
     const token = params.get('verify')
+    const reset = params.get('reset-password') || params.get('reset')
+    if (reset) {
+      resetToken.value = reset
+      authView.value = 'reset-password'
+      authOpen.value = true
+    }
     try {
       online.value = await health()
       if (!online.value) { message.value = '社区服务未启动，请先启动后端，再刷新页面。'; return }
@@ -691,6 +763,7 @@ export function useCommunity(dependencies: Partial<Dependencies> = {}) {
 
   return {
     user, accountState, capabilities, online, busy, navigating, publishing, liking, authBusy, authOpen, authView, authError, authDraft,
+    resetToken,
     botCheck, verifyNotice, verifying, resendState,
     message, stories, activeStory, current, children, lineage, ranking, composerOpen, composerError, composerContext,
     draft, pendingAction, currentId: reader.currentId, path: reader.path,

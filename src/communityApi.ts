@@ -22,6 +22,10 @@ export interface RemoteStory {
   node_count: number
   community_count: number
   plays: number
+  /** The author's lifecycle, which is not the same thing as who may read it. Drafts are excluded
+   *  from the public catalogue by the server; `visibility` is the separate audience question. */
+  status?: 'draft' | 'published' | 'archived'
+  derivation_kind?: 'original' | 'variant'
 }
 
 export interface RemoteNode {
@@ -43,6 +47,22 @@ export interface RemoteNode {
   completions: number
   hot_score: number
   viewer_has_liked: boolean
+}
+
+export interface RemoteAuthor {
+  id: string
+  handle: string
+  display_name: string
+  bio: string
+}
+
+export interface RemoteReader {
+  story: RemoteStory
+  current_node: RemoteNode
+  choices: RemoteNode[]
+  lineage: RemoteNode[]
+  branch_root: RemoteNode | null
+  authors: RemoteAuthor[]
 }
 
 export interface CommunityUser {
@@ -147,6 +167,14 @@ export function requestVerificationEmail(email: string) {
   return request<void>('/auth/request-verify-token', { method: 'POST', body: JSON.stringify({ email }) })
 }
 
+export function requestPasswordReset(email: string) {
+  return request<void>('/auth/request-password-reset', { method: 'POST', body: JSON.stringify({ email }) })
+}
+
+export function resetCommunityPassword(token: string, password: string) {
+  return request<void>('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) })
+}
+
 export function verifyCommunityEmail(token: string) {
   return request<CommunityUser>('/auth/verify', { method: 'POST', body: JSON.stringify({ token }) })
 }
@@ -165,6 +193,77 @@ export function listRemoteStories(): Promise<RemoteStory[]> {
 
 export function getRemoteStory(storyId: string): Promise<RemoteStory> {
   return request(`/stories/${encodeURIComponent(storyId)}`)
+}
+
+/**
+ * Start a new Original Story, which only an active Creator may do.
+ *
+ * No id is sent: the server owns Story identity, so a title cannot be squatted with a slug and two
+ * creators cannot collide on one. The result is a draft, and a draft is not public until it is
+ * published - see docs/creator-system-v0.11.md §10.1.
+ */
+export function createRemoteStory(input: {
+  title: string
+  subtitle?: string
+  description?: string
+  tags?: string[]
+}): Promise<RemoteStory> {
+  return request('/stories', {
+    method: 'POST',
+    body: JSON.stringify({
+      title: input.title,
+      subtitle: input.subtitle ?? '',
+      description: input.description ?? '',
+      tags: input.tags ?? [],
+    }),
+  })
+}
+
+/** Start a Variant Story from one node of a Story that allows derivation. */
+export function deriveRemoteStory(sourceStoryId: string, input: {
+  sourceNodeId: string
+  title: string
+  subtitle?: string
+  description?: string
+  tags?: string[]
+}): Promise<RemoteStory> {
+  return request(`/stories/${encodeURIComponent(sourceStoryId)}/derive`, {
+    method: 'POST',
+    body: JSON.stringify({
+      source_node_id: input.sourceNodeId,
+      title: input.title,
+      subtitle: input.subtitle ?? '',
+      description: input.description ?? '',
+      tags: input.tags ?? [],
+    }),
+  })
+}
+
+export function getRemoteReader(storyId: string, nodeId: string): Promise<RemoteReader> {
+  return request(`/stories/${encodeURIComponent(storyId)}/reader/${encodeURIComponent(nodeId)}`)
+}
+
+/** The Stories this account owns, including drafts the public catalogue must not show. */
+export function listStudioStories(): Promise<RemoteStory[]> {
+  return request('/studio/stories')
+}
+
+/** Change a Story's own metadata. Ownership is checked on the server, not here. */
+export function updateRemoteStory(storyId: string, input: {
+  title?: string
+  subtitle?: string
+  description?: string
+  tags?: string[]
+}): Promise<RemoteStory> {
+  return request(`/stories/${encodeURIComponent(storyId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+/** Make a draft public. Publishing is a lifecycle step, not a field edit. */
+export function publishRemoteStory(storyId: string): Promise<RemoteStory> {
+  return request(`/stories/${encodeURIComponent(storyId)}/publish`, { method: 'POST' })
 }
 
 export function getRemoteNode(nodeId: string): Promise<RemoteNode> {
@@ -208,8 +307,9 @@ export function setRemoteLike(nodeId: string, enabled: boolean): Promise<RemoteN
 export function recordRemoteEvent(input: {
   storyId: string
   nodeId?: string
-  eventType: 'play' | 'complete' | 'branch_open'
+  eventType: 'play' | 'complete' | 'branch_open' | 'choice_select' | 'story_open' | 'draft_started' | 'route_backtrack'
   sessionId?: string
+  eventId?: string
 }) {
   return request('/events', {
     method: 'POST',
@@ -218,6 +318,9 @@ export function recordRemoteEvent(input: {
       node_id: input.nodeId ?? null,
       event_type: input.eventType,
       session_id: input.sessionId ?? null,
+      // Omitted rather than sent empty: the server reads a blank key as "no key", and sending one
+      // would make every anonymous report collide on the same value.
+      ...(input.eventId ? { event_id: input.eventId } : {}),
     }),
   })
 }
