@@ -38,6 +38,15 @@ class AccountRepository:
     def handle_exists(self, conn: sqlite3.Connection, handle: str) -> bool:
         return conn.execute("SELECT 1 FROM users WHERE handle = ?", (handle,)).fetchone() is not None
 
+    def get_user_by_handle(self, conn: sqlite3.Connection, handle: str) -> dict | None:
+        """The account row for a handle, without the credential joined on.
+
+        `get_account` is for signing in and carries the password hash with it. Operator tooling - the
+        creator-grant commands, the deletion command - addresses an account by handle and has no use
+        for the hash, so it reads the row on its own.
+        """
+        return as_dict(conn.execute("SELECT * FROM users WHERE handle = ?", (handle,)).fetchone())
+
     def insert_user(self, conn: sqlite3.Connection, user: dict) -> None:
         conn.execute(
             """INSERT INTO users(id, handle, display_name, bio, email, email_verified_at, created_at, updated_at)
@@ -94,6 +103,9 @@ class AccountRepository:
     def update_password(self, conn: sqlite3.Connection, user_id: str, password_hash: str) -> None:
         conn.execute("UPDATE auth_accounts SET password_hash = ? WHERE user_id = ?", (password_hash, user_id))
 
+    def revoke_sessions(self, conn: sqlite3.Connection, user_id: str) -> None:
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
     def insert_session(self, conn: sqlite3.Connection, user_id: str, token_hash: str, expires_at: str, timestamp: str) -> None:
         conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (timestamp,))
         conn.execute("INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)", (token_hash, user_id, expires_at, timestamp))
@@ -108,24 +120,148 @@ class AccountRepository:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
 
 
+class CreatorRepository:
+    """Grants, and nothing about whether someone may use one - that is CreatorService's call."""
+
+    def active_grant(self, conn: sqlite3.Connection, user_id: str) -> dict | None:
+        return as_dict(conn.execute(
+            "SELECT * FROM creator_grants WHERE user_id = ? AND revoked_at IS NULL",
+            (user_id,),
+        ).fetchone())
+
+    def has_active_grant(self, conn: sqlite3.Connection, user_id: str) -> bool:
+        return conn.execute(
+            "SELECT 1 FROM creator_grants WHERE user_id = ? AND revoked_at IS NULL",
+            (user_id,),
+        ).fetchone() is not None
+
+    def insert_grant(self, conn: sqlite3.Connection, grant: dict) -> None:
+        conn.execute(
+            """INSERT INTO creator_grants(id, user_id, granted_at, granted_by, revoked_at, note)
+               VALUES (:id, :user_id, :granted_at, :granted_by, NULL, :note)""",
+            grant,
+        )
+
+    def revoke_active_grant(self, conn: sqlite3.Connection, user_id: str, timestamp: str) -> int:
+        cursor = conn.execute(
+            "UPDATE creator_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+            (timestamp, user_id),
+        )
+        return cursor.rowcount
+
+    def list_grants(self, conn: sqlite3.Connection, user_id: str) -> list[dict]:
+        return [dict(row) for row in conn.execute(
+            "SELECT * FROM creator_grants WHERE user_id = ? ORDER BY granted_at DESC, id",
+            (user_id,),
+        )]
+
+
 class StoryRepository:
     def get_story(self, conn: sqlite3.Connection, story_id: str) -> dict | None:
         row = conn.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
         return decode_story(row) if row else None
 
     def list_public_stories(self, conn: sqlite3.Connection) -> list[dict]:
-        return [decode_story(row) for row in conn.execute("SELECT * FROM stories WHERE visibility = 'public' ORDER BY updated_at DESC, id")]
+        """What a stranger may discover.
+
+        `status` and `moderation_state` are part of the filter and not only `visibility`: a draft
+        Story is not public just because its visibility column says public, and a hidden or redacted
+        one keeps its graph identity without being offered to anyone. See
+        docs/creator-system-v0.11.md section 5.
+        """
+        return [decode_story(row) for row in conn.execute(
+            """SELECT * FROM stories
+               WHERE visibility = 'public' AND status = 'published' AND moderation_state = 'active'
+               ORDER BY updated_at DESC, id"""
+        )]
+
+    def list_owned_stories(self, conn: sqlite3.Connection, owner_id: str) -> list[dict]:
+        """Every Story this account owns, whatever state it is in. This is the Studio list."""
+        return [decode_story(row) for row in conn.execute(
+            "SELECT * FROM stories WHERE owner_id = ? ORDER BY updated_at DESC, id",
+            (owner_id,),
+        )]
 
     def has_stories(self, conn: sqlite3.Connection) -> bool:
         return conn.execute("SELECT 1 FROM stories LIMIT 1").fetchone() is not None
 
     def insert_story(self, conn: sqlite3.Connection, story: dict) -> None:
+        """Write one complete Story row.
+
+        One method rather than `insert_original_story` / `insert_variant_story`: the two differ only
+        in values the service computes from the request, and a second INSERT here would be a second
+        place for a new lifecycle column to be forgotten.
+        """
         values = {**story, "tags_json": json.dumps(story["tags"], ensure_ascii=False)}
         conn.execute(
-            """INSERT INTO stories(id, owner_id, title, subtitle, description, tags_json, visibility, created_at, updated_at)
-               VALUES (:id, :owner_id, :title, :subtitle, :description, :tags_json, :visibility, :created_at, :updated_at)""",
+            """INSERT INTO stories(id, owner_id, title, subtitle, description, tags_json, visibility,
+                   status, branch_policy, derivation_policy, moderation_state, derivation_kind,
+                   forked_from_story_id, forked_from_node_id, origin_story_id, derivation_depth,
+                   created_at, updated_at)
+               VALUES (:id, :owner_id, :title, :subtitle, :description, :tags_json, :visibility,
+                   :status, :branch_policy, :derivation_policy, :moderation_state, :derivation_kind,
+                   :forked_from_story_id, :forked_from_node_id, :origin_story_id, :derivation_depth,
+                   :created_at, :updated_at)""",
             values,
         )
+
+    def update_story_metadata(self, conn: sqlite3.Connection, story_id: str, fields: dict, timestamp: str) -> None:
+        """Patch the editable metadata, and only that.
+
+        The column names come from `StoryPatchIn`, which declares no lifecycle or derivation field,
+        so this cannot be handed one by accident. An empty `fields` is refused before it gets here.
+        `tags` is the one field whose column has a different name, because tags are stored as JSON
+        like they are on insert - the mapping belongs with the columns, not with the caller.
+        """
+        values = dict(fields)
+        if "tags" in values:
+            values["tags_json"] = json.dumps(values.pop("tags"), ensure_ascii=False)
+        assignments = ", ".join(f"{column} = :{column}" for column in values)
+        conn.execute(
+            f"UPDATE stories SET {assignments}, updated_at = :updated_at WHERE id = :story_id",
+            {**values, "updated_at": timestamp, "story_id": story_id},
+        )
+
+    def update_story_status(self, conn: sqlite3.Connection, story_id: str, status: str, timestamp: str) -> None:
+        conn.execute(
+            "UPDATE stories SET status = ?, updated_at = ? WHERE id = ?",
+            (status, timestamp, story_id),
+        )
+
+    def update_branch_policy(self, conn: sqlite3.Connection, story_id: str, policy: str, timestamp: str) -> None:
+        conn.execute(
+            "UPDATE stories SET branch_policy = ?, updated_at = ? WHERE id = ?",
+            (policy, timestamp, story_id),
+        )
+
+    def update_derivation_policy(self, conn: sqlite3.Connection, story_id: str, policy: str, timestamp: str) -> None:
+        conn.execute(
+            "UPDATE stories SET derivation_policy = ?, updated_at = ? WHERE id = ?",
+            (policy, timestamp, story_id),
+        )
+
+    def derivation_ancestors(self, conn: sqlite3.Connection, story_id: str) -> list[dict]:
+        """This Story and every Story it was forked from, newest first.
+
+        `UNION` rather than `UNION ALL` for the same reason node ancestry uses it: a corrupt legacy
+        cycle terminates instead of hanging, and CreatorService walks the result itself, where the
+        repeat is what tells it the chain is broken.
+        """
+        rows = conn.execute(
+            """WITH RECURSIVE chain AS (
+                   SELECT * FROM stories WHERE id = ?
+                   UNION
+                   SELECT stories.* FROM stories JOIN chain ON stories.id = chain.forked_from_story_id
+               ) SELECT * FROM chain""",
+            (story_id,),
+        ).fetchall()
+        return [decode_story(row) for row in rows]
+
+    def list_variants(self, conn: sqlite3.Connection, story_id: str) -> list[dict]:
+        return [decode_story(row) for row in conn.execute(
+            "SELECT * FROM stories WHERE forked_from_story_id = ? ORDER BY created_at, id",
+            (story_id,),
+        )]
 
     def get_raw_node(self, conn: sqlite3.Connection, node_id: str) -> dict | None:
         return as_dict(conn.execute("SELECT * FROM nodes WHERE id = ?", (node_id,)).fetchone())
@@ -149,12 +285,22 @@ class StoryRepository:
             rows = conn.execute("SELECT * FROM nodes WHERE story_id = ? AND parent_id = ? ORDER BY id", (story_id, parent_id))
         return [dict(row) for row in rows]
 
+    def public_author_summaries(self, conn: sqlite3.Connection, author_ids: list[str]) -> list[dict]:
+        if not author_ids:
+            return []
+        return [dict(row) for row in conn.execute(
+            "SELECT id, handle, display_name, bio FROM users WHERE id IN (SELECT value FROM json_each(?)) ORDER BY handle, id",
+            (json.dumps(sorted(set(author_ids))),),
+        )]
+
     def visibility_rows(self, conn: sqlite3.Connection, story_ids: list[str]) -> list[dict]:
         if not story_ids:
             return []
         # JSON parameters avoid SQLite's variable limit for larger story maps/catalogs.
+        # `moderation_state` is selected because a hidden or redacted node is not visible to a
+        # reader, and the counter that decides that must not have to fetch the row again.
         return [dict(row) for row in conn.execute(
-            "SELECT id, story_id, parent_id, author_id, kind FROM nodes WHERE story_id IN (SELECT value FROM json_each(?))",
+            "SELECT id, story_id, parent_id, author_id, kind, moderation_state FROM nodes WHERE story_id IN (SELECT value FROM json_each(?))",
             (json.dumps(story_ids),),
         )]
 
@@ -191,9 +337,9 @@ class StoryRepository:
     def insert_node(self, conn: sqlite3.Connection, node: dict, timestamp: str) -> None:
         conn.execute(
             """INSERT INTO nodes(id, story_id, parent_id, title, choice_label, body, author_id, kind, ending,
-                   branched_from_node_id, branch_root_node_id, branch_depth, created_at)
+                   branched_from_node_id, branch_root_node_id, branch_depth, derivation_permission, created_at)
                VALUES (:id, :story_id, :parent_id, :title, :choice_label, :body, :author_id, :kind, :ending,
-                   :branched_from_node_id, :branch_root_node_id, :branch_depth, :created_at)""",
+                   :branched_from_node_id, :branch_root_node_id, :branch_depth, :derivation_permission, :created_at)""",
             node,
         )
         if node["parent_id"] is None:
@@ -215,18 +361,43 @@ class InteractionRepository:
         else:
             conn.execute("DELETE FROM reactions WHERE user_id = ? AND node_id = ? AND kind = 'like'", (actor_id, node_id))
 
-    def insert_event(self, conn: sqlite3.Connection, story_id: str, node_id: str | None, actor_id: str | None, event_type: EventType, session_id: str | None, timestamp: str) -> dict:
+    def insert_event(
+        self,
+        conn: sqlite3.Connection,
+        story_id: str,
+        node_id: str | None,
+        actor_id: str | None,
+        event_type: EventType,
+        session_id: str | None,
+        timestamp: str,
+        event_id: str | None = None,
+    ) -> dict:
         # The database no longer checks this: migration 4 dropped `CHECK (event_type IN (...))`,
         # which SQLite cannot extend without a table rebuild. This is the only INSERT into
         # events, so it is where the vocabulary is enforced - a typo raises in the run that made
         # it instead of being stored and then silently absent from every aggregate that reads it.
         if event_type not in EVENT_TYPES:
             raise ValueError(f"unknown event_type {event_type!r}; declare it in app/event_types.py")
+        # OR IGNORE, not a lookup first: `events_event_id_unique` is a partial unique index, so
+        # the database refuses the replay and this stays one statement instead of a check-then-act
+        # race between two workers handling the same retry. A NULL event_id never collides - the
+        # index does not cover those rows - so an event without a client key is still stored every
+        # time it arrives.
         cursor = conn.execute(
-            "INSERT INTO events(user_id, story_id, node_id, event_type, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (actor_id, story_id, node_id, event_type, session_id, timestamp),
+            "INSERT OR IGNORE INTO events(user_id, story_id, node_id, event_type, session_id, event_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (actor_id, story_id, node_id, event_type, session_id, event_id, timestamp),
         )
-        return {"id": cursor.lastrowid, "created_at": timestamp}
+        if cursor.rowcount:
+            return {"id": cursor.lastrowid, "created_at": timestamp, "deduplicated": False}
+        # Nothing was written: the client sent an event_id that is already stored. Report the row
+        # that won rather than a second, invented one - lastrowid here would be whatever the
+        # connection inserted last, which is a different event entirely.
+        stored = conn.execute("SELECT id, created_at FROM events WHERE event_id = ?", (event_id,)).fetchone()
+        return {
+            "id": stored["id"] if stored else None,
+            "created_at": stored["created_at"] if stored else timestamp,
+            "deduplicated": True,
+        }
 
 
 class Repository:
@@ -235,5 +406,6 @@ class Repository:
     def __init__(self, db: Database):
         self.db = db
         self.accounts = AccountRepository()
+        self.creators = CreatorRepository()
         self.stories = StoryRepository()
         self.interactions = InteractionRepository()

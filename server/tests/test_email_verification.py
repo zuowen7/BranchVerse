@@ -19,7 +19,7 @@ from app.mailer import MailDeliveryError, ResendMailer, verification_link
 from app.main import create_app
 
 REGISTRATION = {"handle": "writer", "display_name": "Writer", "bio": "", "password": "a-long-enough-password"}
-STORY = {"id": "new-story", "title": "A new story", "subtitle": "", "description": "", "tags": []}
+STORY = {"title": "A new story", "subtitle": "", "description": "", "tags": []}
 BRANCH = {"parent_id": "station", "title": "冲进雨里", "choice_label": "追出去", "body": "你越过安全线追了出去。", "kind": "community"}
 
 

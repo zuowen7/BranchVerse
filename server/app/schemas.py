@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.event_types import ClientEventType
 
@@ -12,6 +12,25 @@ RankingMode = Literal["hot", "newest", "canon"]
 # The account's own state, as opposed to what it may do. `guest` is what a request with no session
 # is, and no route returns it as an account - the account routes answer 401 instead.
 AccountState = Literal["guest", "verification-pending", "active"]
+
+# The three Story-level answers, and the two remix policies. Each is a separate axis and none of
+# them stands in for another: `status` is the author's lifecycle, `visibility` is the audience and
+# `moderation_state` is the platform's gate, while `branch_policy` governs continuations inside
+# this Story and `derivation_policy` governs independent Variant Stories taken out of it.
+# See docs/creator-system-v0.11.md sections 5 and 7.
+StoryStatus = Literal["draft", "published", "archived"]
+BranchPolicy = Literal["open", "closed"]
+DerivationPolicy = Literal["open", "closed"]
+ModerationState = Literal["active", "hidden", "redacted"]
+DerivationKind = Literal["original", "variant"]
+# Whether a community author opened their contribution to independent derivation. Canon nodes stay
+# `story_only`: the Story owner's `derivation_policy` is what governs those.
+DerivationPermission = Literal["story_only", "in_platform"]
+# Server-generated Story ids, and the shape every Story id has to keep: lowercase letters, digits
+# and hyphens, starting with a letter or digit. It is in the API path, in a frontend route and in a
+# localStorage key, so anything that would need escaping somewhere is refused at the edge.
+STORY_ID_PATTERN = r"^[a-z0-9][a-z0-9-]*$"
+NODE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"
 
 # A handle is a login credential and a label people read as `@handle`, so it is a whitelist rather
 # than a blacklist. Each entry earns its place:
@@ -175,6 +194,15 @@ class RequestVerifyTokenIn(BaseModel):
     email: str = Field(min_length=3, max_length=254)
 
 
+class RequestPasswordResetIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=8, max_length=128)
+
+
 class LoginIn(BaseModel):
     """Signing in, with whichever credential the reader remembers.
 
@@ -226,12 +254,96 @@ class LoginIn(BaseModel):
 
 
 class StoryCreate(BaseModel):
-    id: str = Field(min_length=2, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    """The internal import shape, not a request body.
+
+    It names the `id`, which is exactly what the public API must not accept: `POST /api/v1/stories`
+    takes `OriginalStoryCreate` and the server generates the id, so a browser can neither squat a
+    slug nor collide with an existing Story (docs/architecture-audit-2026-09-18.md section 2.5).
+    What still uses this model is seeding and import, where the id is part of the data being
+    imported and the Story is understood to have been published already by whoever wrote it.
+    """
+
+    id: str = Field(min_length=2, max_length=64, pattern=STORY_ID_PATTERN)
     title: str = Field(min_length=1, max_length=120)
     subtitle: str = Field(default="", max_length=180)
     description: str = Field(default="", max_length=1200)
     tags: list[str] = Field(default_factory=list, max_length=12)
     visibility: Visibility = "public"
+
+
+class OriginalStoryCreate(BaseModel):
+    """`POST /api/v1/stories`: start a new Original Story.
+
+    No `id` and no `status`: the server names the Story and it begins as a draft, which only the
+    owner can read until it is published explicitly. `extra="forbid"` rather than a silent ignore,
+    so a client still sending the old `id` is told the request is wrong instead of being handed a
+    Story under a name it never learns.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    subtitle: str = Field(default="", max_length=180)
+    description: str = Field(default="", max_length=1200)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    visibility: Visibility = "public"
+
+
+class StoryDeriveIn(BaseModel):
+    """`POST /api/v1/stories/{source_story_id}/derive`: open a Variant Story at a source node.
+
+    The source is named by the path and the node by the body, and nothing is copied: the new Story
+    starts empty and its Canon is written afterwards by its owner. What is copied is provenance.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_node_id: str = Field(min_length=1, max_length=100, pattern=NODE_ID_PATTERN)
+    title: str = Field(min_length=1, max_length=120)
+    subtitle: str = Field(default="", max_length=180)
+    description: str = Field(default="", max_length=1200)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    visibility: Visibility = "public"
+
+
+class StoryPatchIn(BaseModel):
+    """`PATCH /api/v1/stories/{story_id}`: metadata only.
+
+    Lifecycle, remix policies, moderation and derivation provenance are absent by construction, and
+    `extra="forbid"` is what keeps them absent: `status` moves through publish/archive and the
+    derivation fields are written once, when the Variant is created, so a PATCH that named one of
+    them is a request to rewrite history rather than a metadata edit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    subtitle: str | None = Field(default=None, max_length=180)
+    description: str | None = Field(default=None, max_length=1200)
+    tags: list[str] | None = Field(default=None, max_length=12)
+    visibility: Visibility | None = None
+
+    @model_validator(mode="after")
+    def at_least_one_field(self):
+        if not self.model_fields_set:
+            raise ValueError("send at least one field to update")
+        return self
+
+
+class BranchPolicyIn(BaseModel):
+    """`PATCH /api/v1/stories/{story_id}/branch-policy`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    branch_policy: BranchPolicy
+
+
+class DerivationPolicyIn(BaseModel):
+    """`PATCH /api/v1/stories/{story_id}/derivation-policy`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    derivation_policy: DerivationPolicy
 
 
 class StoryOut(BaseModel):
@@ -243,11 +355,76 @@ class StoryOut(BaseModel):
     tags: list[str]
     root_node_id: str | None
     visibility: Visibility
+    status: StoryStatus
+    branch_policy: BranchPolicy
+    derivation_policy: DerivationPolicy
+    moderation_state: ModerationState
+    derivation_kind: DerivationKind
+    forked_from_story_id: str | None = None
+    forked_from_node_id: str | None = None
+    origin_story_id: str | None = None
+    derivation_depth: int = 0
     created_at: str
     updated_at: str
     node_count: int = 0
     community_count: int = 0
     plays: int = 0
+
+
+class StoryLineageEntryOut(BaseModel):
+    """One Story in a derivation line, as much of it as the viewer may see.
+
+    When an ancestor is no longer readable - the source Story was made private, hidden or archived
+    - the entry stays and `title` becomes None. Dropping the entry instead is what would break a
+    published Variant, and the whole point of keeping derivation provenance is that a Variant does
+    not disappear because its source changed its mind (docs/creator-system-v0.11.md section 7.2).
+    """
+
+    id: str
+    title: str | None = None
+    derivation_kind: DerivationKind
+    derivation_depth: int
+    forked_from_story_id: str | None = None
+    forked_from_node_id: str | None = None
+    origin_story_id: str | None = None
+    accessible: bool
+
+
+class StoryLineageOut(BaseModel):
+    """`GET /api/v1/stories/{story_id}/lineage`: Original -> Variant -> Variant.
+
+    `lineage` runs oldest first and ends with the requested Story, so several generations are one
+    list. `variants` is the generation below it, which is what a lineage view draws downward.
+    """
+
+    story: StoryOut
+    lineage: list[StoryLineageEntryOut]
+    variants: list[StoryLineageEntryOut]
+
+
+class CreatorGrantOut(BaseModel):
+    """One grant, as an operator would read it back. No account fields: this is not a user DTO."""
+
+    id: str
+    granted_at: str
+    granted_by: str | None = None
+    note: str = ""
+
+
+class CreatorMeOut(BaseModel):
+    """`GET /api/v1/creator/me`.
+
+    The same capabilities the account DTO carries, next to the grant they came from: a client that
+    is deciding whether to show "start a new story" asks one question and gets both the answer and
+    the reason. No email and no session data - see docs/creator-system-v0.11.md section 25.
+    """
+
+    user_id: str
+    handle: str
+    is_creator: bool
+    account_state: AccountState
+    capabilities: dict[str, bool]
+    grant: CreatorGrantOut | None = None
 
 
 class NodeCreate(BaseModel):
@@ -261,13 +438,18 @@ class NodeCreate(BaseModel):
     have to be escaped somewhere.
     """
 
-    id: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-    parent_id: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    id: str | None = Field(default=None, max_length=100, pattern=NODE_ID_PATTERN)
+    parent_id: str | None = Field(default=None, max_length=100, pattern=NODE_ID_PATTERN)
     title: str = Field(min_length=1, max_length=120)
     choice_label: str = Field(min_length=1, max_length=160)
     body: str = Field(min_length=1, max_length=12000)
     kind: RouteKind = "community"
     ending: bool = False
+    # The contributor's own answer to "may this become the source of an independent Variant Story".
+    # Defaulted to `story_only` so the safe answer is the one an older client, or a client that
+    # forgot, actually gives. Ignored for canon nodes, which the service stores as `story_only`:
+    # the Story owner's derivation_policy is what governs those.
+    derivation_permission: DerivationPermission = "story_only"
 
 
 class NodeOut(BaseModel):
@@ -283,6 +465,8 @@ class NodeOut(BaseModel):
     branched_from_node_id: str | None
     branch_root_node_id: str | None
     branch_depth: int
+    moderation_state: ModerationState = "active"
+    derivation_permission: DerivationPermission = "story_only"
     created_at: str
     likes: int = 0
     plays: int = 0
@@ -299,9 +483,101 @@ class EventIn(BaseModel):
     # report its own publication.
     event_type: ClientEventType
     session_id: str | None = Field(default=None, max_length=120)
+    # The client's own identity for this one event, so a report that is retried after a lost
+    # response is stored once instead of twice. Optional on purpose: a client that sends no key
+    # still reports events, it simply cannot have them deduplicated, and telemetry must never
+    # become fail-closed. The bound is 8-120 - short enough to refuse a placeholder that would
+    # collide by accident, long enough for every real format (a UUID is 36, a ULID is 26).
+    event_id: str | None = Field(default=None, min_length=8, max_length=120)
+
+    @field_validator("event_id", mode="before")
+    @classmethod
+    def a_blank_event_id_is_no_event_id(cls, value):
+        """Read a blank key as absent rather than refusing the request.
+
+        A client that always includes the field sends `""` when it generated nothing, and a 422
+        for that would turn "this event has no dedup key" into "this event is lost". The server
+        treats it the way it treats the field being missing.
+        """
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+
+class FunnelStageOut(BaseModel):
+    """One stage of the product funnel, counted two ways on purpose.
+
+    `events` is how often the stage was reported; `sessions` is how many distinct reading
+    sessions reached it at least once. Conversions are ratios of sessions and not of events: a
+    reader who clicked three choices is one reader who chose, not three.
+    """
+
+    event_type: str
+    events: int = 0
+    sessions: int = 0
+
+
+class BranchTriggerOut(BaseModel):
+    """A node where readers opened the continuation editor, and how often."""
+
+    node_id: str
+    branch_opens: int
+
+
+class ProductMetricsOut(BaseModel):
+    """The first round's core funnel, computed from the events table (v0.11 §16.5, v0.12 §19).
+
+    Reading: `story_open -> play -> choice_select -> complete`, plus `route_backtrack`, which is
+    how "finished and left" is told apart from "started exploring the graph".
+    Creation: `branch_open -> draft_started -> branch_publish`, where `branch_publish` is the
+    server's own fact and not something a client can report.
+
+    `conversions` is keyed by the pair it divides, so a reader of the output does not have to
+    guess what a number means:
+
+        story_open_to_choice_select    sessions that chose / sessions that opened the story
+        story_open_to_branch_open      sessions that opened the editor / sessions that opened
+        story_open_to_complete         sessions that reached an ending / sessions that opened
+        branch_open_to_draft_started   sessions that typed a draft / sessions that opened
+        draft_started_to_branch_publish  sessions that published / sessions that drafted
+        branch_open_to_branch_publish  sessions that published / sessions that opened
+
+    Every rate is 0.0 when its denominator is 0 - a database with no events has a funnel of
+    zeroes, not a division error. `completion_rate` is `story_open_to_complete` under the name the
+    milestone uses.
+    """
+
+    generated_at: str
+    story_id: str | None = None
+    unique_sessions: int = 0
+    events_without_session: int = 0
+    reading: list[FunnelStageOut] = Field(default_factory=list)
+    creation: list[FunnelStageOut] = Field(default_factory=list)
+    completion_rate: float = 0.0
+    average_choices_per_session: float = 0.0
+    average_nodes_per_session: float = 0.0
+    sessions_with_second_choice: int = 0
+    conversions: dict[str, float] = Field(default_factory=dict)
+    top_branch_triggering_nodes: list[BranchTriggerOut] = Field(default_factory=list)
 
 
 class LineageOut(BaseModel):
     node: NodeOut
     ancestors: list[NodeOut]
     branch_root: NodeOut | None
+
+
+class PublicAuthorOut(BaseModel):
+    id: str
+    handle: str
+    display_name: str
+    bio: str
+
+
+class ReaderOut(BaseModel):
+    story: StoryOut
+    current_node: NodeOut
+    choices: list[NodeOut]
+    lineage: list[NodeOut]
+    branch_root: NodeOut | None
+    authors: list[PublicAuthorOut]

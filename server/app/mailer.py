@@ -30,6 +30,12 @@ class MailDeliveryError(RuntimeError):
 
 class Mailer(Protocol):
     def send_verification(self, to: str, link: str) -> None: ...
+    def send_password_reset(self, to: str, link: str) -> None: ...
+
+
+def password_reset_link(public_url: str, token: str) -> str:
+    base = public_url.rstrip("/")
+    return f"{base}/?mode=community&reset-password={token}"
 
 
 def verification_link(public_url: str, token: str) -> str:
@@ -45,10 +51,13 @@ def verification_link(public_url: str, token: str) -> str:
 
 
 class ConsoleMailer:
-    """Prints the link instead of sending it, so development works offline."""
+    """Prints links instead of sending them, so development works offline."""
 
     def send_verification(self, to: str, link: str) -> None:
         logger.info("verification link for %s: %s", to, link)
+
+    def send_password_reset(self, to: str, link: str) -> None:
+        logger.info("password reset link for %s: %s", to, link)
 
 
 class ResendMailer:
@@ -65,7 +74,13 @@ class ResendMailer:
         self.post = post
         self.timeout = timeout
 
+    def send_password_reset(self, to: str, link: str) -> None:
+        self._send(to, link, "重置你的 BranchVerse 密码", "如果这不是你本人操作，忽略这封邮件即可。")
+
     def send_verification(self, to: str, link: str) -> None:
+        self._send(to, link, "确认你的 BranchVerse 邮箱", "如果这不是你本人操作，忽略这封邮件即可，账号不会被创建或更改。")
+
+    def _send(self, to: str, link: str, subject: str, footer: str) -> None:
         try:
             response = self.post(
                 RESEND_URL,
@@ -73,12 +88,8 @@ class ResendMailer:
                 json={
                     "from": self.sender,
                     "to": [to],
-                    "subject": "确认你的 BranchVerse 邮箱",
-                    "text": (
-                        "欢迎来到 BranchVerse。\n\n"
-                        f"打开下面的链接确认这个邮箱地址：\n{link}\n\n"
-                        "如果这不是你本人操作，忽略这封邮件即可，账号不会被创建或更改。"
-                    ),
+                    "subject": subject,
+                    "text": f"打开下面的链接：\n{link}\n\n{footer}",
                 },
                 timeout=self.timeout,
             )

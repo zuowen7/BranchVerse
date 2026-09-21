@@ -40,6 +40,7 @@ class Settings:
     mail_from: str
     public_url: str
     verify_token_ttl_minutes: int
+    reset_token_ttl_minutes: int
     docs_enabled: bool
 
 
@@ -149,6 +150,10 @@ def validate_settings(settings: Settings) -> None:
                 f"BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES must be at least 1, got "
                 f"{settings.verify_token_ttl_minutes}."
             )
+    if settings.reset_token_ttl_minutes < 1:
+        raise ConfigurationError(
+            f"BRANCHVERSE_RESET_TOKEN_TTL_MINUTES must be at least 1, got {settings.reset_token_ttl_minutes}."
+        )
 
 
 def load_settings() -> Settings:
@@ -181,6 +186,7 @@ def load_settings() -> Settings:
         mail_from=os.getenv("BRANCHVERSE_MAIL_FROM", "").strip(),
         public_url=os.getenv("BRANCHVERSE_PUBLIC_URL", "http://127.0.0.1:5173").strip(),
         verify_token_ttl_minutes=_env_int("BRANCHVERSE_VERIFY_TOKEN_TTL_MINUTES", 24 * 60),
+        reset_token_ttl_minutes=_env_int("BRANCHVERSE_RESET_TOKEN_TTL_MINUTES", 30),
         docs_enabled=_env_flag("BRANCHVERSE_DOCS_ENABLED", default=True),
     )
     validate_settings(settings)
