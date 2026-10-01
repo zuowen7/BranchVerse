@@ -4,7 +4,7 @@
 # transitive dependency they pull in, so the image, CI and local development resolve to
 # one set. Regenerate it after editing this file (see docs/deployment.md).
 fastapi==0.141.1
-uvicorn[standard]==0.53.0
+uvicorn[standard]==0.54.0
 httpx==0.28.1
 pytest==9.1.1
 argon2-cffi==25.1.0
